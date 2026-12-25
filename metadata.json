@@ -1,0 +1,6 @@
+{
+  "name": "BPA Professional DAW Studio",
+  "description": "BPA Professional DAW Studio Signature Ultimate Edition by BANGTO PRO AUDIO — a flagship multi-track Digital Audio Workstation with real-time Web Audio DSP, mixing console, mastering suite, live sound crossover, dual-deck DJ workstation, MIDI sequencer, and Gemini AI audio engineering assistant.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

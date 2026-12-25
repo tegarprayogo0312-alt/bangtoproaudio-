@@ -1,0 +1,33 @@
+{
+  "appId": "com.bangtoproaudio.bpadaw",
+  "productName": "BPA Professional DAW Studio",
+  "copyright": "Copyright © 2026 BANGTO PRO AUDIO",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "BPA_PROFESSIONAL_DAW_STUDIO_SETUP_${version}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "BPA Professional DAW Studio"
+  }
+}
