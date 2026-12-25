@@ -1,0 +1,18 @@
+{
+  "name": "BPA Professional DAW Studio",
+  "short_name": "BPA DAW",
+  "description": "Flagship Digital Audio Workstation by BANGTO PRO AUDIO",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#C8A96A",
+  "orientation": "landscape",
+  "icons": [
+    {
+      "src": "/bpa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

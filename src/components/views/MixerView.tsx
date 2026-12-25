@@ -243,8 +243,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 </div>
               </div>
 
-              {/* Fader + Live Meter */}
-              <div className="flex-1 flex items-center justify-center gap-2.5 py-3 px-2 min-h-[160px]">
+              {/* Fader + Live Meter + Compressor GR */}
+              <div className="flex-1 flex items-center justify-center gap-2 py-3 px-2 min-h-[160px]">
                 <ChannelFader
                   valueDb={d.volumeDb}
                   height={138}
@@ -253,6 +253,15 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 <div className="flex flex-col items-center gap-1">
                   <div className={`w-3 h-1.5 rounded-[1px] ${meter.clipped ? 'bg-rose-500' : 'bg-white/10'}`} title="Clip Indicator" />
                   <PeakMeterBar peak={meter.peak} rms={meter.rms} hold={meter.hold} height={132} width={10} />
+                </div>
+                <div className="flex flex-col items-center gap-1" title="Compressor Gain Reduction">
+                  <span className="text-[8px] font-mono text-amber-400">GR</span>
+                  <div className="w-1.5 h-[132px] bg-[#070709] border border-white/[0.06] rounded-[1px] overflow-hidden relative">
+                    <div
+                      className="absolute top-0 left-0 right-0 bg-amber-400 transition-[height] duration-75"
+                      style={{ height: `${Math.min(100, Math.abs(audioEngine.getTrackGainReduction(track.id)) * 8)}%` }}
+                    />
+                  </div>
                 </div>
               </div>
 

@@ -10,6 +10,18 @@
     "electron/**/*",
     "package.json"
   ],
+  "extraResources": [
+    {
+      "from": "docs",
+      "to": "docs",
+      "filter": ["**/*"]
+    },
+    {
+      "from": "resources",
+      "to": "resources",
+      "filter": ["**/*"]
+    }
+  ],
   "win": {
     "target": [
       {
@@ -20,14 +32,18 @@
         "target": "portable",
         "arch": ["x64"]
       }
-    ],
-    "artifactName": "BPA_PROFESSIONAL_DAW_STUDIO_SETUP_${version}.${ext}"
+    ]
+  },
+  "portable": {
+    "artifactName": "BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_${version}.${ext}"
   },
   "nsis": {
+    "artifactName": "BPA_PROFESSIONAL_DAW_STUDIO_SETUP_${version}.${ext}",
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
+    "license": "docs/EULA_LISENSI.txt",
     "shortcutName": "BPA Professional DAW Studio"
   }
 }

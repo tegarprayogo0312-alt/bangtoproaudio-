@@ -28,14 +28,15 @@ jobs:
           BUILD_TARGET: desktop
         run: npx vite build
 
-      - name: Package Windows Installer EXE
-        run: npx electron-builder --win --config electron-builder.json
+      - name: Package Windows Installer & Portable EXE
+        run: npx electron-builder --win --x64 --config electron-builder.json --publish never
 
       - name: Upload Windows EXE artifacts
         uses: actions/upload-artifact@v4
         with:
           name: BPA-DAW-Windows-EXE
           path: release/*.exe
+          if-no-files-found: error
 
   build-android-apk:
     runs-on: ubuntu-latest

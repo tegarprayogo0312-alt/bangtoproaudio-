@@ -112,6 +112,12 @@ export interface AudioClip {
   notes?: { step: number; midi: number; velocity: number }[];
 }
 
+export interface AutomationPoint {
+  id: string;
+  bar: number;
+  value: number; // 0..1 linear gain multiplier (1 = 0dB, 0 = mute, up to 1.25)
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -121,6 +127,8 @@ export interface Track {
   dsp: ChannelDSP;
   clips: AudioClip[];
   routing: string; // 'master' or bus id
+  automationEnabled?: boolean;
+  automationPoints?: AutomationPoint[];
 }
 
 export interface MasterDSP {

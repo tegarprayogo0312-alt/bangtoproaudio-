@@ -23,6 +23,7 @@ import {
   Check,
   Menu,
   X,
+  Search,
 } from 'lucide-react';
 import type {
   DawProject,
@@ -115,6 +116,8 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
 
   const [settings, setSettings] = useState<StudioSettings>(() => {
     try {
@@ -284,6 +287,18 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+        setPaletteQuery('');
+        return;
+      }
+      if (e.key === 'Escape') {
+        setShowPalette(false);
+        setShowShortcuts(false);
+        setOpenMenu(null);
+        return;
+      }
       if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveSession();
@@ -565,8 +580,23 @@ export default function App() {
             </div>
           ))}
         </div>
-        <div className="hidden sm:block text-[10px] font-mono text-zinc-500 truncate">
-          {project.name} · BANGTO PRO AUDIO
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowPalette(true);
+              setPaletteQuery('');
+            }}
+            className="hidden sm:flex items-center gap-1.5 h-5 px-2 rounded bg-[#14141C] border border-white/10 text-[10px] text-zinc-400 hover:text-white hover:border-[#C8A96A]/40 cursor-pointer"
+          >
+            <Search className="w-2.5 h-2.5" />
+            <span>Quick Command</span>
+            <kbd className="font-mono text-[9px] text-[#E6CFA0]">Ctrl+K</kbd>
+          </button>
+          <div className="hidden md:block text-[10px] font-mono text-zinc-500 truncate">
+            {project.name} · BANGTO PRO AUDIO
+          </div>
         </div>
       </div>
 
@@ -795,6 +825,8 @@ export default function App() {
             <PluginsView
               project={project}
               selectedTrackId={selectedTrackId}
+              masterMeters={masterMeters}
+              trackMeters={trackMeters}
               onSelectTrack={setSelectedTrackId}
               onUpdateProject={updateProject}
             />
@@ -898,6 +930,7 @@ export default function App() {
                 ['L', 'Toggle Loop Region'],
                 ['M', 'Mute selected track'],
                 ['S', 'Solo selected track'],
+                ['Ctrl / Cmd + K', 'Open Command Palette'],
                 ['Ctrl / Cmd + S', 'Save session locally'],
                 ['Ctrl / Cmd + Z', 'Undo last edit'],
                 ['Ctrl / Cmd + Shift + Z', 'Redo edit'],
@@ -911,6 +944,99 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Ctrl+K Command Palette */}
+      {showPalette && (() => {
+        const commands: { id: string; group: string; label: string; hint?: string; action: () => void }[] = [
+          ...NAV_ITEMS.map((item) => ({
+            id: `nav-${item.id}`,
+            group: 'Views',
+            label: `Go to ${item.label}`,
+            action: () => setActiveView(item.id),
+          })),
+          { id: 'act-play', group: 'Transport', label: isPlaying ? 'Pause Playback' : 'Start Playback', hint: 'Space', action: togglePlay },
+          { id: 'act-stop', group: 'Transport', label: 'Stop & Return to Bar 1', hint: 'R', action: stopTransport },
+          { id: 'act-loop', group: 'Transport', label: project.loopEnabled ? 'Disable Loop Region' : 'Enable Loop Region', hint: 'L', action: () => updateProject((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false) },
+          { id: 'act-metro', group: 'Transport', label: settings.metronomeEnabled ? 'Disable Metronome Click' : 'Enable Metronome Click', action: () => setSettings((s) => ({ ...s, metronomeEnabled: !s.metronomeEnabled })) },
+          { id: 'act-save', group: 'Session', label: 'Save Session Locally', hint: 'Ctrl+S', action: saveSession },
+          { id: 'act-export-json', group: 'Session', label: 'Export Project JSON (.bpa.json)', action: exportProjectJson },
+          { id: 'act-import-json', group: 'Session', label: 'Open Project JSON...', action: () => importInputRef.current?.click() },
+          { id: 'act-undo', group: 'Edit', label: 'Undo Last Edit', hint: 'Ctrl+Z', action: handleUndo },
+          { id: 'act-redo', group: 'Edit', label: 'Redo Edit', hint: 'Ctrl+Shift+Z', action: handleRedo },
+          { id: 'act-clip-reset', group: 'Mixer', label: 'Reset Master Clip Indicators', action: () => { audioEngine.resetClipCounter(); showToast('Clip indicators reset'); } },
+          { id: 'act-shortcuts', group: 'Help', label: 'Show Keyboard Shortcuts', action: () => setShowShortcuts(true) },
+          ...(['dangdut', 'campursari', 'pop', 'edm', 'podcast', 'blank'] as const).map((tpl) => ({
+            id: `tpl-${tpl}`,
+            group: 'Templates',
+            label: `New Project Template: ${tpl.toUpperCase()}`,
+            action: () => handleNewTemplate(tpl),
+          })),
+        ];
+        const q = paletteQuery.trim().toLowerCase();
+        const filtered = q
+          ? commands.filter((c) => c.label.toLowerCase().includes(q) || c.group.toLowerCase().includes(q))
+          : commands;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center pt-20 p-4"
+            onClick={() => setShowPalette(false)}
+          >
+            <div
+              className="w-full max-w-lg rounded-xl studio-panel overflow-hidden shadow-2xl border border-[#C8A96A]/30"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-3.5 py-2.5 border-b border-white/[0.08] flex items-center gap-2.5 bg-[#101016]">
+                <Search className="w-4 h-4 text-[#C8A96A] shrink-0" />
+                <input
+                  autoFocus
+                  type="text"
+                  value={paletteQuery}
+                  onChange={(e) => setPaletteQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && filtered[0]) {
+                      filtered[0].action();
+                      setShowPalette(false);
+                    }
+                  }}
+                  placeholder="Jump to module, run command, or load template..."
+                  className="flex-1 bg-transparent text-sm text-white placeholder-zinc-500 focus:outline-none"
+                />
+                <kbd className="px-1.5 py-0.5 rounded bg-[#0A0A0E] border border-white/15 font-mono text-[10px] text-zinc-400">Esc</kbd>
+              </div>
+              <div className="max-h-80 overflow-y-auto py-1 divide-y divide-white/[0.04]">
+                {filtered.length === 0 ? (
+                  <div className="px-4 py-6 text-center text-xs text-zinc-500">No matching commands found.</div>
+                ) : (
+                  filtered.map((cmd) => (
+                    <button
+                      key={cmd.id}
+                      type="button"
+                      onClick={() => {
+                        cmd.action();
+                        setShowPalette(false);
+                      }}
+                      className="w-full px-3.5 py-2 flex items-center justify-between text-left hover:bg-[#C8A96A]/15 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400 shrink-0 w-16 text-center">
+                          {cmd.group}
+                        </span>
+                        <span className="text-xs text-zinc-100 truncate">{cmd.label}</span>
+                      </div>
+                      {cmd.hint && (
+                        <kbd className="px-1.5 py-0.5 rounded bg-[#0C0C10] border border-white/10 font-mono text-[9px] text-[#E6CFA0] shrink-0">
+                          {cmd.hint}
+                        </kbd>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Subtle Toast Notification */}
       {toast && (

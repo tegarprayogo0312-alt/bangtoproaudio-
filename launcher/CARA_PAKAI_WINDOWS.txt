@@ -1,0 +1,24 @@
+========================================================================
+  BPA PROFESSIONAL DAW STUDIO - SIGNATURE ULTIMATE EDITION (v2.4.0)
+  BANGTO PRO AUDIO - Paket Desktop Windows Siap Pakai (Offline)
+========================================================================
+
+CARA 1: LANGSUNG JALAN DI WINDOWS (TANPA INSTALL NODE.JS / ELECTRON!)
+1. Klik kanan file ZIP ini -> Extract All... (wajib diekstrak penuh).
+2. Double-click "JALANKAN_BPA_DAW.bat".
+3. Aplikasi langsung terbuka dalam jendela Desktop Mandiri (standalone)
+   menggunakan Microsoft Edge / Google Chrome, 100% offline!
+4. Opsional: Klik kanan "BUAT_SHORTCUT_DESKTOP.ps1" -> Run with PowerShell
+   untuk membuat ikon shortcut "BPA Professional DAW Studio" di Desktop.
+
+CARA 2: BUILD MENJADI INSTALLER SETUP & PORTABLE (.EXE)
+Jika Anda ingin membuat file installer NSIS (.exe) untuk dijual/dibagikan:
+1. Install Node.js 20+ dari https://nodejs.org
+2. Double-click "BUILD_EXE.bat" di dalam folder ini.
+3. Tunggu proses selesai -> file berikut otomatis tersedia di folder "release\":
+   - BPA_PROFESSIONAL_DAW_STUDIO_SETUP_2.4.0.exe (Installer Windows)
+   - BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_2.4.0.exe (Portable Single EXE)
+   (Tambahkan pack WAV 24-bit Anda di resources\samples\ sebelum build
+    jika ingin ukuran installer komersial yang lebih besar.)
+
+Hak Cipta © 2026 BANGTO PRO AUDIO.

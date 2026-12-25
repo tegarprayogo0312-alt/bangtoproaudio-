@@ -3,7 +3,7 @@ import { Download, Upload, Power, Check } from 'lucide-react';
 import type { DawProject, MasterDSP, MeterLevels } from '../../types/daw';
 import { GENRE_PRESETS } from '../../audio/presets';
 import { audioEngine } from '../../audio/engine';
-import { PhaseScopeCanvas, RotaryKnob, SpectrumCanvas } from '../StudioControls';
+import { OscilloscopeCanvas, PhaseScopeCanvas, RotaryKnob, SpectrumCanvas } from '../StudioControls';
 import MASTER_IMG from '../../assets/images/bpa_mastering_suite_1798238995431.jpg';
 
 interface MasteringViewProps {
@@ -18,6 +18,7 @@ export const MasteringView: React.FC<MasteringViewProps> = ({
   onUpdateProject,
 }) => {
   const [bitDepth, setBitDepth] = useState<'16-bit' | '24-bit' | '32-bit float'>('24-bit');
+  const [targetLufs, setTargetLufs] = useState(-14.0);
   const [exporting, setExporting] = useState(false);
   const [exportDone, setExportDone] = useState<string | null>(null);
   const [refName, setRefName] = useState<string | null>(null);
@@ -117,10 +118,10 @@ export const MasteringView: React.FC<MasteringViewProps> = ({
         </div>
       </div>
 
-      {/* Real Metering Readouts */}
-      <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      {/* Real Metering Readouts + Dynamic Range & Delivery Target */}
+      <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div className="studio-panel rounded-lg p-4">
-          <div className="text-[11px] text-zinc-400">Integrated Loudness (Est.)</div>
+          <div className="text-[11px] text-zinc-400">Loudness (Est.)</div>
           <div className="text-2xl font-mono tabular-nums font-bold text-[#E6CFA0] mt-1">
             {masterMeters.lufsApprox > -59 ? `${masterMeters.lufsApprox.toFixed(1)}` : '--.-'} <span className="text-xs font-normal text-zinc-400">LUFS</span>
           </div>
@@ -132,27 +133,56 @@ export const MasteringView: React.FC<MasteringViewProps> = ({
           </div>
         </div>
         <div className="studio-panel rounded-lg p-4">
+          <div className="text-[11px] text-zinc-400">Crest / Dynamic Range</div>
+          <div className="text-2xl font-mono tabular-nums font-bold text-white mt-1">
+            {masterMeters.truePeakDb > -55 && masterMeters.lufsApprox > -55
+              ? `${Math.max(0, masterMeters.truePeakDb - masterMeters.lufsApprox).toFixed(1)}`
+              : '--.-'}{' '}
+            <span className="text-xs font-normal text-zinc-400">dB</span>
+          </div>
+        </div>
+        <div className="studio-panel rounded-lg p-4">
           <div className="text-[11px] text-zinc-400">Phase Correlation</div>
           <div className={`text-2xl font-mono tabular-nums font-bold mt-1 ${masterMeters.correlation < 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
             {masterMeters.correlation.toFixed(2)}
           </div>
         </div>
         <div className="studio-panel rounded-lg p-4">
-          <div className="text-[11px] text-zinc-400">Compressor Gain Reduction</div>
+          <div className="flex items-center justify-between gap-1 text-[11px] text-zinc-400">
+            <span>Target Delta</span>
+            <select
+              value={targetLufs}
+              onChange={(e) => setTargetLufs(Number(e.target.value))}
+              className="bg-[#181820] text-[10px] font-mono text-zinc-200 rounded px-1 py-0.5 focus:outline-none"
+            >
+              <option value={-14}>Spotify -14</option>
+              <option value={-16}>Apple -16</option>
+              <option value={-10.5}>Dangdut -10.5</option>
+              <option value={-8.5}>Club DJ -8.5</option>
+              <option value={-23}>Broadcast -23</option>
+            </select>
+          </div>
           <div className="text-2xl font-mono tabular-nums font-bold text-[#388BFF] mt-1">
-            {masterMeters.compReductionDb.toFixed(1)} <span className="text-xs font-normal text-zinc-400">dB</span>
+            {masterMeters.lufsApprox > -55
+              ? `${masterMeters.lufsApprox - targetLufs > 0 ? '+' : ''}${(masterMeters.lufsApprox - targetLufs).toFixed(1)}`
+              : '--.-'}{' '}
+            <span className="text-xs font-normal text-zinc-400">LU</span>
           </div>
         </div>
       </section>
 
       {/* Analyzers */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 studio-panel rounded-lg p-4">
-          <div className="text-xs font-medium text-zinc-300 mb-2">Mastering Spectrum Analyzer (RTA)</div>
-          <SpectrumCanvas height={180} barCount={56} />
+        <div className="studio-panel rounded-lg p-4">
+          <div className="text-xs font-medium text-zinc-300 mb-2">Spectrum Analyzer (RTA)</div>
+          <SpectrumCanvas height={180} barCount={48} />
         </div>
         <div className="studio-panel rounded-lg p-4">
-          <div className="text-xs font-medium text-zinc-300 mb-2">Stereo Vectorscope / Goniometer</div>
+          <div className="text-xs font-medium text-zinc-300 mb-2">Stereo Oscilloscope</div>
+          <OscilloscopeCanvas height={180} />
+        </div>
+        <div className="studio-panel rounded-lg p-4">
+          <div className="text-xs font-medium text-zinc-300 mb-2">Phase Vectorscope</div>
           <PhaseScopeCanvas height={180} />
         </div>
       </div>

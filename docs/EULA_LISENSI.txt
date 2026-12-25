@@ -1,0 +1,18 @@
+END-USER LICENSE AGREEMENT (EULA)
+BPA PROFESSIONAL DAW STUDIO — SIGNATURE ULTIMATE EDITION
+Copyright (c) 2026 BANGTO PRO AUDIO. All Rights Reserved.
+
+1. PEMBERIAN LISENSI
+BANGTO PRO AUDIO memberikan lisensi non-eksklusif kepada Pembeli sah untuk memasang dan menggunakan perangkat lunak BPA Professional DAW Studio pada komputer/perangkat yang diizinkan sesuai paket pembelian (Personal / Studio / Commercial License).
+
+2. HAK KARYA AUDIO PENGGUNA
+Seluruh rekaman, aransemen, mixing, dan mastering yang dibuat menggunakan perangkat lunak ini sepenuhnya merupakan milik pengguna dan bebas dirilis secara komersial.
+
+3. PEMBATASAN
+Pengguna tidak diperkenankan membongkar (reverse engineer), menggandakan untuk diperjualbelikan ulang tanpa izin resmi, atau menghapus atribusi hak cipta BANGTO PRO AUDIO.
+
+4. PENYIMPANAN OFFLINE & PERLINDUNGAN PROYEK
+Proyek pengguna disimpan secara lokal sehingga tetap dapat dibuka dan dikerjakan meskipun tanpa koneksi internet.
+
+5. PEMBARUAN & DUKUNGAN
+Pertanyaan lisensi, aktivasi, dan dukungan teknis resmi disediakan melalui saluran resmi BANGTO PRO AUDIO.

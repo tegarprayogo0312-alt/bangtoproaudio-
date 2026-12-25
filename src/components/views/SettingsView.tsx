@@ -246,30 +246,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* EXE & APK Packaging Ready Center */}
       <section className="studio-panel rounded-xl p-5 space-y-4">
-        <div>
-          <h3 className="text-sm font-semibold text-white">Build Windows (.exe) & Android (.apk)</h3>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Konfigurasi <strong>Electron</strong>, <strong>Capacitor Android</strong>, dan <strong>GitHub Actions</strong> sudah terpasang di proyek ini.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">Download Paket Desktop Windows & Build (.exe / .apk)</h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Unduh paket desktop mandiri siap jalan (offline, tanpa install Node.js/Electron), atau kompilasi menjadi installer <strong>.exe</strong> & <strong>.apk</strong>.
+            </p>
+          </div>
+          <a
+            href="/api/download-windows-package"
+            download="BPA_PROFESSIONAL_DAW_STUDIO_WINDOWS_v2.4.0.zip"
+            className="h-9 px-4 text-xs font-bold rounded-md accent-btn flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-4 h-4" /> Download Paket Windows (.ZIP)
+          </a>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="p-3.5 rounded-md bg-[#0E0E13] border border-white/[0.06] space-y-1.5">
-            <div className="font-semibold text-[#E6CFA0]">1. Windows Installer (.exe)</div>
-            <p className="text-zinc-400">File konfigurasi: <span className="font-mono text-zinc-200">electron-builder.json</span> & <span className="font-mono text-zinc-200">electron/main.cjs</span></p>
-            <code className="block p-2 rounded bg-black/50 font-mono text-[10px] text-zinc-200 break-all">
-              npm i -D electron electron-builder && npm run pack:exe
-            </code>
+          <div className="p-3.5 rounded-md bg-[#0E0E13] border border-[#C8A96A]/35 space-y-1.5">
+            <div className="font-semibold text-[#E6CFA0]">1. Langsung Jalan di Windows (Offline)</div>
+            <p className="text-zinc-300 leading-relaxed">
+              Ekstrak ZIP lalu double-click <span className="font-mono text-white">JALANKAN_BPA_DAW.bat</span> — aplikasi langsung terbuka dalam jendela Desktop Mandiri tanpa perlu Node.js. Jalankan <span className="font-mono text-zinc-200">BUAT_SHORTCUT_DESKTOP.ps1</span> untuk ikon Desktop.
+            </p>
           </div>
           <div className="p-3.5 rounded-md bg-[#0E0E13] border border-white/[0.06] space-y-1.5">
-            <div className="font-semibold text-[#8EC0FF]">2. Android Package (.apk)</div>
-            <p className="text-zinc-400">Capacitor terpasang. Buat folder Android lalu build APK di Android Studio:</p>
-            <code className="block p-2 rounded bg-black/50 font-mono text-[10px] text-zinc-200 break-all">
-              npx cap add android && npm run cap:android
-            </code>
+            <div className="font-semibold text-[#8EC0FF]">2. Build Installer .EXE (1-Klik)</div>
+            <p className="text-zinc-400 leading-relaxed">
+              Di dalam ZIP tersedia <span className="font-mono text-zinc-200">BUILD_EXE.bat</span>, <span className="font-mono text-zinc-200">electron-builder.json</span>, & <span className="font-mono text-zinc-200">electron/main.cjs</span> untuk mencetak installer <strong>SETUP</strong> & <strong>PORTABLE .exe</strong> otomatis di Windows.
+            </p>
           </div>
           <div className="p-3.5 rounded-md bg-[#0E0E13] border border-white/[0.06] space-y-1.5">
-            <div className="font-semibold text-emerald-400">3. Cloud Build & Gofile</div>
-            <p className="text-zinc-400">Push ke GitHub untuk otomatis build <span className="font-mono text-zinc-200">.exe</span> & <span className="font-mono text-zinc-200">.apk</span> via <span className="font-mono text-zinc-200">.github/workflows/build-release.yml</span>, lalu upload hasilnya ke Gofile.</p>
+            <div className="font-semibold text-emerald-400">3. Cloud Build & Android (.APK)</div>
+            <p className="text-zinc-400 leading-relaxed">
+              Push ke GitHub untuk otomatis build <span className="font-mono text-zinc-200">.exe</span> & <span className="font-mono text-zinc-200">.apk</span> via <span className="font-mono text-zinc-200">.github/workflows/build-release.yml</span>, atau tekan ikon <strong>Install App</strong> di address bar Chrome/Edge.
+            </p>
           </div>
         </div>
       </section>

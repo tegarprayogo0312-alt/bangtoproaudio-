@@ -562,3 +562,70 @@ export const EqCurveCanvas: React.FC<EqCurveProps> = ({
     </svg>
   );
 };
+
+interface OscilloscopeCanvasProps {
+  height?: number;
+}
+
+export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({ height = 140 }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    const render = () => {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+          canvas.width = Math.max(100, Math.floor(rect.width * dpr));
+          canvas.height = Math.floor(height * dpr);
+        }
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const w = rect.width;
+          const h = height;
+          ctx.fillStyle = '#08080B';
+          ctx.fillRect(0, 0, w, h);
+
+          ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, h / 2);
+          ctx.lineTo(w, h / 2);
+          ctx.stroke();
+
+          const { l, r } = audioEngine.getStereoTimeData();
+          const drawTrace = (buf: Float32Array, color: string) => {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            const step = Math.max(1, Math.floor(buf.length / 256));
+            let x = 0;
+            const dx = w / Math.ceil(buf.length / step);
+            for (let i = 0; i < buf.length; i += step) {
+              const y = h / 2 - Math.max(-1, Math.min(1, buf[i])) * (h * 0.44);
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+              x += dx;
+            }
+            ctx.stroke();
+          };
+          drawTrace(r, 'rgba(56, 139, 255, 0.72)');
+          drawTrace(l, 'rgba(200, 169, 106, 0.9)');
+
+          ctx.fillStyle = 'rgba(255,255,255,0.4)';
+          ctx.font = '10px "JetBrains Mono", monospace';
+          ctx.fillText('L (Gold) · R (Blue)', 8, 14);
+        }
+      }
+      rafId = requestAnimationFrame(render);
+    };
+    rafId = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(rafId);
+  }, [height]);
+
+  return <canvas ref={canvasRef} style={{ height }} className="w-full rounded-md border border-white/[0.06] block" />;
+};
+

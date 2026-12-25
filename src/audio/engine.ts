@@ -819,6 +819,33 @@ export class BpaAudioEngine {
         this.playMetronomeClick(stepInBar === 0, t);
       }
 
+      // Apply real-time track volume automation envelope if enabled
+      for (const track of proj.tracks) {
+        if (track.automationEnabled && track.automationPoints && track.automationPoints.length >= 2) {
+          const pts = [...track.automationPoints].sort((a, b) => a.bar - b.bar);
+          let mult = 1;
+          if (barPos <= pts[0].bar) mult = pts[0].value;
+          else if (barPos >= pts[pts.length - 1].bar) mult = pts[pts.length - 1].value;
+          else {
+            for (let i = 0; i < pts.length - 1; i++) {
+              if (barPos >= pts[i].bar && barPos <= pts[i + 1].bar) {
+                const span = Math.max(0.001, pts[i + 1].bar - pts[i].bar);
+                const frac = (barPos - pts[i].bar) / span;
+                mult = pts[i].value + frac * (pts[i + 1].value - pts[i].value);
+                break;
+              }
+            }
+          }
+          const chNode = this.channelNodes.get(track.id);
+          const anySolo = proj.tracks.some((tr) => tr.dsp.solo);
+          const audible = !track.dsp.mute && (!anySolo || track.dsp.solo);
+          if (chNode && audible) {
+            const vcaDb = track.dsp.vcaGroup > 0 ? proj.vcaGains[track.dsp.vcaGroup - 1] ?? 0 : 0;
+            chNode.fader.gain.linearRampToValueAtTime(dbToGain(track.dsp.volumeDb + vcaDb) * mult, t + secPer16th);
+          }
+        }
+      }
+
       // Schedule Arranger Track Clips
       for (const track of proj.tracks) {
         for (const clip of track.clips) {

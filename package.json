@@ -1,7 +1,10 @@
 {
-  "name": "react-example",
+  "name": "bpa-professional-daw-studio",
+  "productName": "BPA Professional DAW Studio",
+  "description": "The Next Generation Professional Audio Workstation by BANGTO PRO AUDIO",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.4.0",
+  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { collectDirectoryEntries, createZipBuffer, type ZipEntry } from './serverZip.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,6 +27,47 @@ function getGeminiClient() {
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'BPA Professional DAW Studio Server' });
+});
+
+app.get('/api/download-windows-package', (_req, res) => {
+  try {
+    const rootDir = __dirname;
+    const distDir = path.join(rootDir, 'dist');
+    if (!fs.existsSync(path.join(distDir, 'index.html'))) {
+      res.status(503).json({
+        error: 'Desktop bundle belum siap di server. Jalankan npm run build:desktop terlebih dahulu.',
+      });
+      return;
+    }
+
+    const prefix = 'BPA_Professional_DAW_Studio_v2.4.0';
+    const entries: ZipEntry[] = [
+      ...collectDirectoryEntries(distDir, `${prefix}/dist`),
+      ...collectDirectoryEntries(path.join(rootDir, 'launcher'), prefix),
+      ...collectDirectoryEntries(path.join(rootDir, 'electron'), `${prefix}/electron`),
+      ...collectDirectoryEntries(path.join(rootDir, 'docs'), `${prefix}/docs`),
+      ...collectDirectoryEntries(path.join(rootDir, 'resources'), `${prefix}/resources`),
+    ];
+
+    for (const singleFile of ['electron-builder.json', 'BUILD_EXE.bat', 'package.json']) {
+      const fullPath = path.join(rootDir, singleFile);
+      if (fs.existsSync(fullPath)) {
+        entries.push({
+          zipPath: `${prefix}/${singleFile}`,
+          data: fs.readFileSync(fullPath),
+        });
+      }
+    }
+
+    const zipBuf = createZipBuffer(entries);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="BPA_PROFESSIONAL_DAW_STUDIO_WINDOWS_v2.4.0.zip"');
+    res.setHeader('Content-Length', String(zipBuf.length));
+    res.send(zipBuf);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal membuat paket ZIP Windows.';
+    res.status(500).json({ error: message });
+  }
 });
 
 app.post('/api/ai-engineer', async (req, res) => {

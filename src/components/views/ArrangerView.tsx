@@ -81,6 +81,95 @@ export const ArrangerView: React.FC<ArrangerViewProps> = ({
     );
   };
 
+  const toggleAutomation = (trackId: string) => {
+    onUpdateProject(
+      (p) => ({
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== trackId) return t;
+          const nextEnabled = !t.automationEnabled;
+          const existing = t.automationPoints && t.automationPoints.length > 0 ? t.automationPoints : undefined;
+          return {
+            ...t,
+            automationEnabled: nextEnabled,
+            automationPoints:
+              existing || [
+                { id: `ap-start-${Date.now()}`, bar: 0, value: 1 },
+                { id: `ap-end-${Date.now() + 1}`, bar: p.totalBars, value: 1 },
+              ],
+          };
+        }),
+      }),
+      true,
+    );
+  };
+
+  const upsertAutomationPoint = (trackId: string, bar: number, value: number) => {
+    const clampedBar = Math.max(0, Math.min(project.totalBars, Math.round(bar * 4) / 4));
+    const clampedVal = Math.max(0, Math.min(1.25, Math.round(value * 100) / 100));
+    onUpdateProject(
+      (p) => ({
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== trackId) return t;
+          const pts = [...(t.automationPoints || [])];
+          const nearIdx = pts.findIndex((pt) => Math.abs(pt.bar - clampedBar) < 0.22);
+          if (nearIdx >= 0) {
+            pts[nearIdx] = { ...pts[nearIdx], value: clampedVal };
+          } else {
+            pts.push({ id: `ap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, bar: clampedBar, value: clampedVal });
+          }
+          pts.sort((a, b) => a.bar - b.bar);
+          return { ...t, automationPoints: pts };
+        }),
+      }),
+      true,
+    );
+  };
+
+  const removeAutomationPoint = (trackId: string, pointId: string) => {
+    onUpdateProject(
+      (p) => ({
+        ...p,
+        tracks: p.tracks.map((t) => {
+          if (t.id !== trackId) return t;
+          const remaining = (t.automationPoints || []).filter((pt) => pt.id !== pointId);
+          return {
+            ...t,
+            automationPoints:
+              remaining.length > 0
+                ? remaining
+                : [
+                    { id: `ap-start-${Date.now()}`, bar: 0, value: 1 },
+                    { id: `ap-end-${Date.now() + 1}`, bar: p.totalBars, value: 1 },
+                  ],
+          };
+        }),
+      }),
+      true,
+    );
+  };
+
+  const resetAutomation = (trackId: string) => {
+    onUpdateProject(
+      (p) => ({
+        ...p,
+        tracks: p.tracks.map((t) =>
+          t.id === trackId
+            ? {
+                ...t,
+                automationPoints: [
+                  { id: `ap-start-${Date.now()}`, bar: 0, value: 1 },
+                  { id: `ap-end-${Date.now() + 1}`, bar: p.totalBars, value: 1 },
+                ],
+              }
+            : t,
+        ),
+      }),
+      true,
+    );
+  };
+
   const addTrack = () => {
     const idx = project.tracks.length + 1;
     const id = `trk-${Date.now()}`;
@@ -420,83 +509,109 @@ export const ArrangerView: React.FC<ArrangerViewProps> = ({
               const meter = trackMeters[track.id] || { peak: 0, rms: 0, hold: 0, clipped: false };
               const isSelected = selectedTrackId === track.id;
               return (
-                <div
-                  key={track.id}
-                  onClick={() => onSelectTrack(track.id)}
-                  className={`h-[70px] px-2.5 py-1.5 flex items-center gap-2 cursor-pointer transition-colors ${
-                    isSelected ? 'bg-[#1B1B24]' : 'hover:bg-[#14141B]'
-                  }`}
-                >
-                  <div className="w-1 h-11 rounded-full shrink-0" style={{ backgroundColor: track.color }} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-semibold text-white truncate">{track.name}</span>
-                      <span className="text-[9px] text-zinc-500 uppercase">{track.type}</span>
-                    </div>
-                    <div className="mt-1 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); updateTrackDsp(track.id, { mute: !track.dsp.mute }); }}
-                        className={`w-5 h-4 text-[9px] font-bold rounded cursor-pointer ${
-                          track.dsp.mute ? 'bg-amber-500 text-black' : 'bg-[#23232C] text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        M
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); updateTrackDsp(track.id, { solo: !track.dsp.solo }); }}
-                        className={`w-5 h-4 text-[9px] font-bold rounded cursor-pointer ${
-                          track.dsp.solo ? 'bg-[#388BFF] text-white' : 'bg-[#23232C] text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        S
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); onOpenTrackPlugins(track.id); }}
-                        title="Open Channel Plugins & EQ"
-                        className="h-4 px-1.5 text-[9px] rounded bg-[#23232C] text-zinc-300 hover:text-[#C8A96A] flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <Sliders className="w-2.5 h-2.5" /> FX
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); addSampleClipToTrack(track.id, track.clips[0]?.sampleId || 'ketipung_dut'); }}
-                        title="Add Clip at Playhead"
-                        className="h-4 px-1.5 text-[9px] rounded bg-[#23232C] text-zinc-300 hover:text-white cursor-pointer"
-                      >
-                        +Clip
-                      </button>
-                      {project.tracks.length > 1 && (
+                <div key={track.id} className={isSelected ? 'bg-[#1B1B24]' : 'hover:bg-[#14141B]'}>
+                  <div
+                    onClick={() => onSelectTrack(track.id)}
+                    className="h-[70px] px-2.5 py-1.5 flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <div className="w-1 h-11 rounded-full shrink-0" style={{ backgroundColor: track.color }} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold text-white truncate">{track.name}</span>
+                        <span className="text-[9px] text-zinc-500 uppercase">{track.type}</span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); deleteTrack(track.id); }}
-                          className="ml-auto text-zinc-600 hover:text-rose-400 cursor-pointer"
-                          title="Delete Track"
+                          onClick={(e) => { e.stopPropagation(); updateTrackDsp(track.id, { mute: !track.dsp.mute }); }}
+                          className={`w-5 h-4 text-[9px] font-bold rounded cursor-pointer ${
+                            track.dsp.mute ? 'bg-amber-500 text-black' : 'bg-[#23232C] text-zinc-400 hover:text-white'
+                          }`}
                         >
-                          <Trash2 className="w-3 h-3" />
+                          M
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); updateTrackDsp(track.id, { solo: !track.dsp.solo }); }}
+                          className={`w-5 h-4 text-[9px] font-bold rounded cursor-pointer ${
+                            track.dsp.solo ? 'bg-[#388BFF] text-white' : 'bg-[#23232C] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          S
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); onOpenTrackPlugins(track.id); }}
+                          title="Open Channel Plugins & EQ"
+                          className="h-4 px-1.5 text-[9px] rounded bg-[#23232C] text-zinc-300 hover:text-[#C8A96A] flex items-center gap-0.5 cursor-pointer"
+                        >
+                          <Sliders className="w-2.5 h-2.5" /> FX
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); addSampleClipToTrack(track.id, track.clips[0]?.sampleId || 'ketipung_dut'); }}
+                          title="Add Clip at Playhead"
+                          className="h-4 px-1.5 text-[9px] rounded bg-[#23232C] text-zinc-300 hover:text-white cursor-pointer"
+                        >
+                          +Clip
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); toggleAutomation(track.id); }}
+                          title="Toggle Volume Automation Lane"
+                          className={`h-4 px-1.5 text-[9px] font-medium rounded cursor-pointer ${
+                            track.automationEnabled
+                              ? 'bg-[#388BFF]/25 text-[#8EC0FF] border border-[#388BFF]/50'
+                              : 'bg-[#23232C] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          Auto
+                        </button>
+                        {project.tracks.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); deleteTrack(track.id); }}
+                            className="ml-auto text-zinc-600 hover:text-rose-400 cursor-pointer"
+                            title="Delete Track"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        {track.dsp.mute ? <VolumeX className="w-3 h-3 text-amber-400 shrink-0" /> : <Volume2 className="w-3 h-3 text-zinc-500 shrink-0" />}
+                        <input
+                          type="range"
+                          min={-48}
+                          max={6}
+                          step={0.5}
+                          value={track.dsp.volumeDb}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => updateTrackDsp(track.id, { volumeDb: Number(e.target.value) })}
+                          className="studio-slider flex-1"
+                        />
+                        <span className="text-[9px] font-mono tabular-nums text-zinc-300 w-8 text-right">
+                          {track.dsp.volumeDb.toFixed(0)}dB
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      {track.dsp.mute ? <VolumeX className="w-3 h-3 text-amber-400 shrink-0" /> : <Volume2 className="w-3 h-3 text-zinc-500 shrink-0" />}
-                      <input
-                        type="range"
-                        min={-48}
-                        max={6}
-                        step={0.5}
-                        value={track.dsp.volumeDb}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => updateTrackDsp(track.id, { volumeDb: Number(e.target.value) })}
-                        className="studio-slider flex-1"
-                      />
-                      <span className="text-[9px] font-mono tabular-nums text-zinc-300 w-8 text-right">
-                        {track.dsp.volumeDb.toFixed(0)}dB
-                      </span>
-                    </div>
+                    <PeakMeterBar peak={meter.peak} rms={meter.rms} hold={meter.hold} height={48} width={6} />
                   </div>
-                  <PeakMeterBar peak={meter.peak} rms={meter.rms} hold={meter.hold} height={48} width={6} />
+                  {track.automationEnabled && (
+                    <div className="h-[46px] px-3 border-t border-white/[0.05] bg-[#0B0B10] flex items-center justify-between text-[10px]">
+                      <div className="flex flex-col leading-tight">
+                        <span className="font-medium text-[#8EC0FF]">Volume Env</span>
+                        <span className="text-[9px] text-zinc-500">Click lane · dbl-click rm</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); resetAutomation(track.id); }}
+                        className="px-1.5 py-0.5 rounded text-[9px] bg-[#1D1D26] text-zinc-300 hover:text-white border border-white/10 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -554,93 +669,150 @@ export const ArrangerView: React.FC<ArrangerViewProps> = ({
                 ))}
               </div>
 
-              {project.tracks.map((track) => (
-                <div
-                  key={track.id}
-                  className="h-[70px] relative"
-                  onDoubleClick={() => addSampleClipToTrack(track.id, track.clips[0]?.sampleId || 'kick')}
-                >
-                  {track.clips.map((clip) => {
-                    const isClipSelected = selectedClipRef?.clipId === clip.id;
-                    const left = clip.startBar * zoomPxPerBar;
-                    const width = Math.max(24, clip.lengthBars * zoomPxPerBar - 2);
-                    const barsCount = clip.pattern ? Math.min(64, Math.floor(clip.lengthBars * 16)) : 0;
+              {project.tracks.map((track) => {
+                const autoPts = [...(track.automationPoints || [])].sort((a, b) => a.bar - b.bar);
+                const laneH = 46;
+                const valToY = (v: number) => Math.max(4, Math.min(laneH - 4, laneH - (v / 1.25) * (laneH - 8) - 4));
+                const polyPoints =
+                  autoPts.length > 0
+                    ? autoPts.map((pt) => `${pt.bar * zoomPxPerBar},${valToY(pt.value)}`).join(' ')
+                    : `0,${valToY(1)} ${timelineWidth},${valToY(1)}`;
 
-                    return (
+                return (
+                  <div key={track.id}>
+                    <div
+                      className="h-[70px] relative"
+                      onDoubleClick={() => addSampleClipToTrack(track.id, track.clips[0]?.sampleId || 'kick')}
+                    >
+                      {track.clips.map((clip) => {
+                        const isClipSelected = selectedClipRef?.clipId === clip.id;
+                        const left = clip.startBar * zoomPxPerBar;
+                        const width = Math.max(24, clip.lengthBars * zoomPxPerBar - 2);
+                        const barsCount = clip.pattern ? Math.min(64, Math.floor(clip.lengthBars * 16)) : 0;
+
+                        return (
+                          <div
+                            key={clip.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectTrack(track.id);
+                              setSelectedClipRef({ trackId: track.id, clipId: clip.id });
+                            }}
+                            className={`absolute top-1.5 bottom-1.5 rounded-md overflow-hidden cursor-pointer select-none transition-shadow ${
+                              isClipSelected ? 'ring-1 ring-[#E6CFA0] shadow-[0_0_0_1px_rgba(200,169,106,0.4)]' : 'hover:brightness-110'
+                            }`}
+                            style={{
+                              left,
+                              width,
+                              background: `linear-gradient(180deg, ${track.color}38 0%, ${track.color}1C 100%)`,
+                              border: `1px solid ${track.color}66`,
+                            }}
+                          >
+                            <div className="h-4 px-2 flex items-center justify-between text-[10px] font-medium text-white/95 bg-black/25">
+                              <span className="truncate">{clip.name}</span>
+                              {clip.pitchSemitones !== 0 && (
+                                <span className="font-mono text-[9px] text-amber-200 ml-1 shrink-0">
+                                  {clip.pitchSemitones > 0 ? '+' : ''}{clip.pitchSemitones}st
+                                </span>
+                              )}
+                            </div>
+                            <div className="absolute inset-x-1 top-4 bottom-1 flex items-center gap-[2px] overflow-hidden">
+                              {clip.pattern && barsCount > 0 ? (
+                                Array.from({ length: barsCount }).map((_, idx) => {
+                                  const vel = clip.pattern![idx % clip.pattern!.length];
+                                  const hPct = vel > 0 ? Math.max(18, vel * 92) : 6;
+                                  return (
+                                    <div
+                                      key={idx}
+                                      className="flex-1 rounded-[1px]"
+                                      style={{
+                                        height: `${hPct}%`,
+                                        backgroundColor: vel > 0 ? track.color : 'rgba(255,255,255,0.08)',
+                                        opacity: vel > 0 ? 0.85 : 0.4,
+                                      }}
+                                    />
+                                  );
+                                })
+                              ) : clip.notes && clip.notes.length > 0 ? (
+                                clip.notes.map((n, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="absolute h-2 rounded-[1px]"
+                                    style={{
+                                      left: `${(n.step / 16) * 100}%`,
+                                      width: '6%',
+                                      bottom: `${Math.min(82, Math.max(8, ((n.midi - 48) / 36) * 80))}%`,
+                                      backgroundColor: track.color,
+                                    }}
+                                  />
+                                ))
+                              ) : (
+                                audioEngine.getCustomBufferPeaks(clip.customAudioKey || '', 48).map((pk, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="flex-1 rounded-[1px]"
+                                    style={{
+                                      height: `${Math.max(10, pk * 95)}%`,
+                                      backgroundColor: track.color,
+                                      opacity: 0.85,
+                                    }}
+                                  />
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {track.automationEnabled && (
                       <div
-                        key={clip.id}
+                        className="h-[46px] relative border-t border-white/[0.05] bg-[#0B0B10]/90 cursor-crosshair select-none"
                         onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectTrack(track.id);
-                          setSelectedClipRef({ trackId: track.id, clipId: clip.id });
-                        }}
-                        className={`absolute top-1.5 bottom-1.5 rounded-md overflow-hidden cursor-pointer select-none transition-shadow ${
-                          isClipSelected ? 'ring-1 ring-[#E6CFA0] shadow-[0_0_0_1px_rgba(200,169,106,0.4)]' : 'hover:brightness-110'
-                        }`}
-                        style={{
-                          left,
-                          width,
-                          background: `linear-gradient(180deg, ${track.color}38 0%, ${track.color}1C 100%)`,
-                          border: `1px solid ${track.color}66`,
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const x = e.clientX - rect.left;
+                          const y = e.clientY - rect.top;
+                          const bar = x / zoomPxPerBar;
+                          const val = ((laneH - 4 - y) / (laneH - 8)) * 1.25;
+                          upsertAutomationPoint(track.id, bar, val);
                         }}
                       >
-                        <div className="h-4 px-2 flex items-center justify-between text-[10px] font-medium text-white/95 bg-black/25">
-                          <span className="truncate">{clip.name}</span>
-                          {clip.pitchSemitones !== 0 && (
-                            <span className="font-mono text-[9px] text-amber-200 ml-1 shrink-0">
-                              {clip.pitchSemitones > 0 ? '+' : ''}{clip.pitchSemitones}st
-                            </span>
-                          )}
-                        </div>
-                        <div className="absolute inset-x-1 top-4 bottom-1 flex items-center gap-[2px] overflow-hidden">
-                          {clip.pattern && barsCount > 0 ? (
-                            Array.from({ length: barsCount }).map((_, idx) => {
-                              const vel = clip.pattern![idx % clip.pattern!.length];
-                              const hPct = vel > 0 ? Math.max(18, vel * 92) : 6;
-                              return (
-                                <div
-                                  key={idx}
-                                  className="flex-1 rounded-[1px]"
-                                  style={{
-                                    height: `${hPct}%`,
-                                    backgroundColor: vel > 0 ? track.color : 'rgba(255,255,255,0.08)',
-                                    opacity: vel > 0 ? 0.85 : 0.4,
-                                  }}
-                                />
-                              );
-                            })
-                          ) : clip.notes && clip.notes.length > 0 ? (
-                            clip.notes.map((n, idx) => (
-                              <div
-                                key={idx}
-                                className="absolute h-2 rounded-[1px]"
-                                style={{
-                                  left: `${(n.step / 16) * 100}%`,
-                                  width: '6%',
-                                  bottom: `${Math.min(82, Math.max(8, ((n.midi - 48) / 36) * 80))}%`,
-                                  backgroundColor: track.color,
-                                }}
-                              />
-                            ))
-                          ) : (
-                            audioEngine.getCustomBufferPeaks(clip.customAudioKey || '', 48).map((pk, idx) => (
-                              <div
-                                key={idx}
-                                className="flex-1 rounded-[1px]"
-                                style={{
-                                  height: `${Math.max(10, pk * 95)}%`,
-                                  backgroundColor: track.color,
-                                  opacity: 0.85,
-                                }}
-                              />
-                            ))
-                          )}
-                        </div>
+                        {/* 0 dB Unity Reference Line */}
+                        <div
+                          className="absolute inset-x-0 border-t border-dashed border-white/15 pointer-events-none"
+                          style={{ top: valToY(1) }}
+                        />
+                        <svg width={timelineWidth} height={laneH} className="absolute inset-0 pointer-events-none">
+                          <polyline
+                            fill="none"
+                            stroke="#388BFF"
+                            strokeWidth={1.75}
+                            strokeLinejoin="round"
+                            points={polyPoints}
+                          />
+                        </svg>
+                        {autoPts.map((pt) => (
+                          <button
+                            key={pt.id}
+                            type="button"
+                            onClick={(e) => e.stopPropagation()}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              removeAutomationPoint(track.id, pt.id);
+                            }}
+                            title={`Bar ${(pt.bar + 1).toFixed(2)} · Gain ${Math.round(pt.value * 100)}% (Double-click to remove)`}
+                            className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full bg-[#E6CFA0] border border-[#0B0B10] shadow hover:scale-125 transition-transform cursor-pointer z-10"
+                            style={{
+                              left: pt.bar * zoomPxPerBar,
+                              top: valToY(pt.value),
+                            }}
+                          />
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
-              ))}
+                    )}
+                  </div>
+                );
+              })}
 
               {/* Playhead Cursor */}
               <div
