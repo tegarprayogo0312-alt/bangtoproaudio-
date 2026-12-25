@@ -1,12 +1,110 @@
 // server.ts
 import "dotenv/config";
 import express from "express";
-import path from "path";
-import fs from "fs";
+import path2 from "path";
+import fs2 from "fs";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+
+// serverZip.ts
+import fs from "fs";
+import path from "path";
+import zlib from "zlib";
+var CRC_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let j = 0; j < 8; j++) {
+    c = (c & 1) !== 0 ? 3988292384 ^ c >>> 1 : c >>> 1;
+  }
+  CRC_TABLE[i] = c >>> 0;
+}
+function crc32(buf) {
+  let c = 4294967295;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC_TABLE[(c ^ buf[i]) & 255] ^ c >>> 8;
+  }
+  return (c ^ 4294967295) >>> 0;
+}
+function collectDirectoryEntries(absDir, zipPrefix) {
+  const results = [];
+  if (!fs.existsSync(absDir)) return results;
+  const walk = (dir) => {
+    const items = fs.readdirSync(dir, { withFileTypes: true });
+    for (const item of items) {
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) {
+        walk(full);
+      } else if (item.isFile()) {
+        const rel = path.relative(absDir, full).split(path.sep).join("/");
+        results.push({
+          zipPath: zipPrefix ? `${zipPrefix}/${rel}` : rel,
+          data: fs.readFileSync(full)
+        });
+      }
+    }
+  };
+  walk(absDir);
+  return results;
+}
+function createZipBuffer(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.zipPath.replace(/^\/+/, ""), "utf8");
+    const uncompressed = entry.data;
+    const crc = crc32(uncompressed);
+    const compressed = zlib.deflateRawSync(uncompressed, { level: 6 });
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(67324752, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(2048, 6);
+    localHeader.writeUInt16LE(8, 8);
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(21537, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(uncompressed.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+    localParts.push(localHeader, nameBuf, compressed);
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(33639248, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(2048, 8);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(21537, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(uncompressed.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + compressed.length;
+  }
+  const centralDirBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(101010256, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDirBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, centralDirBuf, eocd]);
+}
+
+// server.ts
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path.dirname(__filename);
+var __dirname = path2.dirname(__filename);
 var app = express();
 app.use(express.json({ limit: "2mb" }));
 var PORT = Number(process.env.PORT) || 3e3;
@@ -22,6 +120,43 @@ function getGeminiClient() {
 }
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", service: "BPA Professional DAW Studio Server" });
+});
+app.get("/api/download-windows-package", (_req, res) => {
+  try {
+    const rootDir = __dirname;
+    const distDir = path2.join(rootDir, "dist");
+    if (!fs2.existsSync(path2.join(distDir, "index.html"))) {
+      res.status(503).json({
+        error: "Desktop bundle belum siap di server. Jalankan npm run build:desktop terlebih dahulu."
+      });
+      return;
+    }
+    const prefix = "BPA_Professional_DAW_Studio_v2.4.0";
+    const entries = [
+      ...collectDirectoryEntries(distDir, `${prefix}/dist`),
+      ...collectDirectoryEntries(path2.join(rootDir, "launcher"), prefix),
+      ...collectDirectoryEntries(path2.join(rootDir, "electron"), `${prefix}/electron`),
+      ...collectDirectoryEntries(path2.join(rootDir, "docs"), `${prefix}/docs`),
+      ...collectDirectoryEntries(path2.join(rootDir, "resources"), `${prefix}/resources`)
+    ];
+    for (const singleFile of ["electron-builder.json", "BUILD_EXE.bat", "package.json"]) {
+      const fullPath = path2.join(rootDir, singleFile);
+      if (fs2.existsSync(fullPath)) {
+        entries.push({
+          zipPath: `${prefix}/${singleFile}`,
+          data: fs2.readFileSync(fullPath)
+        });
+      }
+    }
+    const zipBuf = createZipBuffer(entries);
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", 'attachment; filename="BPA_PROFESSIONAL_DAW_STUDIO_WINDOWS_v2.4.0.zip"');
+    res.setHeader("Content-Length", String(zipBuf.length));
+    res.send(zipBuf);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Gagal membuat paket ZIP Windows.";
+    res.status(500).json({ error: message });
+  }
 });
 app.post("/api/ai-engineer", async (req, res) => {
   try {
@@ -153,11 +288,11 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, "dist");
-    if (fs.existsSync(distPath)) {
+    const distPath = path2.resolve(__dirname, "dist");
+    if (fs2.existsSync(distPath)) {
       app.use(express.static(distPath));
       app.get("*", (_req, res) => {
-        res.sendFile(path.join(distPath, "index.html"));
+        res.sendFile(path2.join(distPath, "index.html"));
       });
     }
   }

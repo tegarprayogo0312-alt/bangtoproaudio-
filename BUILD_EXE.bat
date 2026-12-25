@@ -6,12 +6,12 @@ echo   BANGTO PRO AUDIO (v2.4.0)
 echo ======================================================
 echo.
 echo [1/4] Menginstall dependency aplikasi...
-call npm install
+call npm install --legacy-peer-deps
 if errorlevel 1 goto error
 
 echo.
 echo [2/4] Menginstall Electron dan Electron Builder...
-call npm install -D electron electron-builder
+call npm install -D --legacy-peer-deps electron electron-builder
 if errorlevel 1 goto error
 
 echo.
