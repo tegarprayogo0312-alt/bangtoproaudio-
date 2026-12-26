@@ -759,6 +759,50 @@ export class BpaAudioEngine {
     }
   }
 
+  private outputDeviceId = 'default';
+
+  public getOutputDeviceId(): string {
+    return this.outputDeviceId;
+  }
+
+  public supportsOutputSelection(): boolean {
+    const ctx = this.ensureContext() as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    return typeof ctx.setSinkId === 'function';
+  }
+
+  public async setOutputDevice(deviceId: string): Promise<{ ok: boolean; error?: string }> {
+    const ctx = this.ensureContext() as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof ctx.setSinkId !== 'function') {
+      return { ok: false, error: 'Browser ini belum mendukung pemilihan output soundcard langsung (gunakan Electron Windows / Chrome / Edge).' };
+    }
+    try {
+      await ctx.setSinkId(deviceId === 'default' ? '' : deviceId);
+      this.outputDeviceId = deviceId || 'default';
+      return { ok: true };
+    } catch (err: unknown) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Gagal mengalihkan output soundcard.' };
+    }
+  }
+
+  public playPanTest(side: 'L' | 'R' | 'C') {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    const pan = ctx.createStereoPanner();
+    osc.type = 'sine';
+    osc.frequency.value = side === 'L' ? 440 : side === 'R' ? 660 : 1000;
+    pan.pan.value = side === 'L' ? -1 : side === 'R' ? 1 : 0;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.2, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.65);
+    osc.connect(pan);
+    pan.connect(g);
+    g.connect(this.masterInput || ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.68);
+  }
+
   public startTransport(project: DawProject, onStep: (step: number, barPos: number) => void, startBar = 0) {
     const ctx = this.ensureContext();
     this.syncProjectGraph(project);

@@ -3,6 +3,7 @@ export type ViewId =
   | 'arranger'
   | 'mixer'
   | 'plugins'
+  | 'patchbay'
   | 'recording'
   | 'mastering'
   | 'live'

@@ -24,6 +24,7 @@ import {
   Menu,
   X,
   Search,
+  Cable,
 } from 'lucide-react';
 import type {
   DawProject,
@@ -42,6 +43,7 @@ import { DashboardView } from './components/views/DashboardView';
 import { ArrangerView } from './components/views/ArrangerView';
 import { MixerView } from './components/views/MixerView';
 import { PluginsView } from './components/views/PluginsView';
+import { PatchbayView } from './components/views/PatchbayView';
 import { RecordingView } from './components/views/RecordingView';
 import { MasteringView } from './components/views/MasteringView';
 import { LiveSoundView } from './components/views/LiveSoundView';
@@ -99,6 +101,7 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ReactNode }[] = [
   { id: 'arranger', label: 'Arranger', icon: <AudioWaveform className="w-4 h-4" /> },
   { id: 'mixer', label: 'Mixer', icon: <Sliders className="w-4 h-4" /> },
   { id: 'plugins', label: 'DSP Rack', icon: <Cpu className="w-4 h-4" /> },
+  { id: 'patchbay', label: 'Patchbay', icon: <Cable className="w-4 h-4" /> },
   { id: 'recording', label: 'Recording', icon: <Mic className="w-4 h-4" /> },
   { id: 'mastering', label: 'Mastering', icon: <Gauge className="w-4 h-4" /> },
   { id: 'live', label: 'Live Sound', icon: <Radio className="w-4 h-4" /> },
@@ -118,6 +121,7 @@ export default function App() {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
+  const [ytNowPlaying, setYtNowPlaying] = useState<{ title: string | null; active: boolean }>({ title: null, active: false });
 
   const [settings, setSettings] = useState<StudioSettings>(() => {
     try {
@@ -832,6 +836,15 @@ export default function App() {
             />
           )}
 
+          {activeView === 'patchbay' && (
+            <PatchbayView
+              project={project}
+              selectedTrackId={selectedTrackId}
+              onSelectTrack={setSelectedTrackId}
+              onUpdateProject={updateProject}
+            />
+          )}
+
           {activeView === 'recording' && (
             <RecordingView
               project={project}
@@ -856,7 +869,10 @@ export default function App() {
             />
           )}
 
-          {activeView === 'dj' && <DjWorkstationView />}
+          {/* Keep DJ Decks persistently mounted so audio, loops, and waveforms never stop when changing menus */}
+          <div className={activeView === 'dj' ? 'h-full' : 'hidden'}>
+            <DjWorkstationView />
+          </div>
 
           {activeView === 'midi' && (
             <MidiStudioView project={project} onUpdateProject={updateProject} />
@@ -870,13 +886,15 @@ export default function App() {
             />
           )}
 
-          {activeView === 'media' && (
+          {/* Keep Media & YouTube persistently mounted so playback stays alive across ALL menus */}
+          <div className={activeView === 'media' ? 'h-full' : 'hidden'}>
             <MediaSuiteView
               project={project}
               masterMeters={masterMeters}
               onUpdateProject={updateProject}
+              onNowPlayingChange={setYtNowPlaying}
             />
-          )}
+          </div>
 
           {activeView === 'ai' && (
             <AiAssistantView
@@ -1037,6 +1055,24 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* Persistent Floating YouTube Now-Playing Bar when navigating other menus */}
+      {ytNowPlaying.active && activeView !== 'media' && (
+        <div className="fixed bottom-4 left-4 lg:left-[200px] z-40 px-3.5 py-2 rounded-lg bg-[#14141C]/95 border border-[#C8A96A]/45 shadow-2xl flex items-center gap-3 max-w-sm">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[9px] font-mono uppercase tracking-wider text-[#C8A96A]">Playing in Background</div>
+            <div className="text-[11px] font-medium text-white truncate">{ytNowPlaying.title || 'YouTube Audio'}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView('media')}
+            className="h-6 px-2 text-[10px] font-semibold rounded bg-[#C8A96A] text-black shrink-0 cursor-pointer"
+          >
+            Buka
+          </button>
+        </div>
+      )}
 
       {/* Subtle Toast Notification */}
       {toast && (

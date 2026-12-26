@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Save, Download, Upload, ShieldCheck, Activity, FileCode } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Save, Download, Upload, ShieldCheck, Activity, FileCode, Headphones, RefreshCw, Volume2 } from 'lucide-react';
 import type { DawProject, StudioSettings } from '../../types/daw';
 import { audioEngine } from '../../audio/engine';
 import { BpaLogoMark } from '../BpaLogo';
@@ -83,6 +83,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportProjectFile,
 }) => {
   const [toneActive, setToneActive] = useState(false);
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [selectedOutputId, setSelectedOutputId] = useState<string>(() => audioEngine.getOutputDeviceId());
+  const [deviceStatus, setDeviceStatus] = useState<string>('');
+
+  const scanAudioDevices = async (requestPerm = false) => {
+    if (!navigator.mediaDevices?.enumerateDevices) {
+      setDeviceStatus('API perangkat audio tidak tersedia di browser ini.');
+      return;
+    }
+    try {
+      if (requestPerm && navigator.mediaDevices.getUserMedia) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      const list = await navigator.mediaDevices.enumerateDevices();
+      const ins = list.filter((d) => d.kind === 'audioinput');
+      const outs = list.filter((d) => d.kind === 'audiooutput');
+      setAudioInputs(ins);
+      setAudioOutputs(outs);
+      setDeviceStatus(`Terdeteksi ${outs.length} output soundcard & ${ins.length} input mic/line.`);
+    } catch {
+      setDeviceStatus('Izinkan akses mikrofon untuk menampilkan nama lengkap soundcard USB / Stereo Mix.');
+    }
+  };
+
+  useEffect(() => {
+    scanAudioDevices(false);
+  }, []);
+
+  const handleOutputChange = async (deviceId: string) => {
+    setSelectedOutputId(deviceId);
+    const res = await audioEngine.setOutputDevice(deviceId);
+    if (res.ok) {
+      setDeviceStatus('Output soundcard berhasil dialihkan secara real-time!');
+    } else {
+      setDeviceStatus(res.error || 'Gagal mengganti output soundcard.');
+    }
+  };
 
   const toggleTone = () => {
     const next = !toneActive;
@@ -160,6 +199,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <option value={96000}>96.0 kHz</option>
             </select>
           </label>
+        </div>
+      </section>
+
+      {/* Real Soundcard / Audio Interface Manager */}
+      <section className="studio-panel rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Headphones className="w-4 h-4 text-[#C8A96A]" /> Soundcard & Audio Interface Manager
+            </div>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Pilih output speaker / USB audio interface / headphone dan cek jalur kabel kiri–kanan secara langsung.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => scanAudioDevices(true)}
+            className="h-8 px-3 text-xs font-semibold rounded-md bg-[#1A1A23] hover:bg-[#252534] border border-white/12 text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-[#C8A96A]" /> Deteksi Soundcard
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <label className="space-y-1.5">
+            <span className="text-[11px] font-medium text-zinc-300">Output Device (Speaker / USB Soundcard)</span>
+            <select
+              value={selectedOutputId}
+              onChange={(e) => handleOutputChange(e.target.value)}
+              className="w-full h-9 px-3 rounded-md bg-[#14141B] border border-white/12 text-white focus:outline-none focus:border-[#C8A96A]"
+            >
+              <option value="default">Default System Output</option>
+              {audioOutputs.map((dev, i) => (
+                <option key={dev.deviceId || `out-${i}`} value={dev.deviceId}>
+                  {dev.label || `Audio Output ${i + 1}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-medium text-zinc-300">Input Device Terdeteksi (Mic / Line / Stereo Mix)</span>
+            <div className="h-9 px-3 rounded-md bg-[#0E0E14] border border-white/10 flex items-center text-zinc-300 truncate">
+              {audioInputs.length > 0
+                ? `${audioInputs.length} perangkat aktif (pilih di menu Recording)`
+                : 'Klik "Deteksi Soundcard" untuk membaca perangkat USB / Mic'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-zinc-400 flex items-center gap-1">
+              <Volume2 className="w-3.5 h-3.5 text-[#C8A96A]" /> Cek Output:
+            </span>
+            <button
+              type="button"
+              onClick={() => audioEngine.playPanTest('L')}
+              className="h-7 px-2.5 text-[11px] font-mono font-bold rounded bg-[#1A1A23] hover:bg-[#388BFF] text-zinc-200 hover:text-white border border-white/10 cursor-pointer"
+            >
+              KIRI (L)
+            </button>
+            <button
+              type="button"
+              onClick={() => audioEngine.playPanTest('C')}
+              className="h-7 px-2.5 text-[11px] font-mono font-bold rounded bg-[#1A1A23] hover:bg-[#C8A96A] text-zinc-200 hover:text-black border border-white/10 cursor-pointer"
+            >
+              TENGAH
+            </button>
+            <button
+              type="button"
+              onClick={() => audioEngine.playPanTest('R')}
+              className="h-7 px-2.5 text-[11px] font-mono font-bold rounded bg-[#1A1A23] hover:bg-[#388BFF] text-zinc-200 hover:text-white border border-white/10 cursor-pointer"
+            >
+              KANAN (R)
+            </button>
+            <button
+              type="button"
+              onClick={toggleTone}
+              className={`h-7 px-2.5 text-[11px] font-mono font-bold rounded border cursor-pointer ${
+                toneActive ? 'bg-amber-500 text-black border-amber-300' : 'bg-[#1A1A23] text-zinc-200 border-white/10 hover:text-white'
+              }`}
+            >
+              {toneActive ? 'STOP 1kHz' : 'TONE 1kHz'}
+            </button>
+          </div>
+          {deviceStatus && <span className="text-[11px] text-emerald-400">{deviceStatus}</span>}
         </div>
       </section>
 

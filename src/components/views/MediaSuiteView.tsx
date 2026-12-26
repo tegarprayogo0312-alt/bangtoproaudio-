@@ -1,27 +1,65 @@
 import React, { useRef, useState } from 'react';
-import { Film, Mic, Globe, Play, Upload, Radio } from 'lucide-react';
+import { Film, Mic, Globe, Play, Upload, Radio, Search, ExternalLink, Loader2 } from 'lucide-react';
 import type { DawProject, MeterLevels } from '../../types/daw';
 import { audioEngine } from '../../audio/engine';
 import { RotaryKnob } from '../StudioControls';
+
+interface YouTubeSearchItem {
+  videoId: string;
+  title: string;
+  channel: string;
+  duration: string;
+  views: string;
+  thumbnail: string;
+}
+
+interface BpaDesktopBridge {
+  isElectron?: boolean;
+  searchYouTube?: (query: string) => Promise<{ items: YouTubeSearchItem[]; error?: string }>;
+  openYouTubeWindow?: (urlOrQuery?: string) => Promise<boolean>;
+}
+
+const QUICK_YT_TOPICS = [
+  'Dangdut Koplo Full Album',
+  'Campursari Live',
+  'Electone Organ Tunggal',
+  'Cek Sound Subwoofer Bass',
+  'Karaoke Indonesia',
+  'DJ Remix Full Bass',
+];
 
 interface MediaSuiteViewProps {
   project: DawProject;
   masterMeters: MeterLevels;
   onUpdateProject: (updater: (prev: DawProject) => DawProject, pushUndo?: boolean) => void;
+  onNowPlayingChange?: (info: { title: string | null; active: boolean }) => void;
 }
 
 export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
   project,
   masterMeters,
   onUpdateProject,
+  onNowPlayingChange,
 }) => {
-  const [tab, setTab] = useState<'podcast' | 'video' | 'external'>('podcast');
+  const [tab, setTab] = useState<'podcast' | 'video' | 'external'>('external');
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoName, setVideoName] = useState<string | null>(null);
+
+  const [ytSearchQuery, setYtSearchQuery] = useState('');
+  const [ytResults, setYtResults] = useState<YouTubeSearchItem[]>([]);
+  const [ytSearching, setYtSearching] = useState(false);
+  const [ytSearchError, setYtSearchError] = useState<string | null>(null);
+
   const [ytInput, setYtInput] = useState('');
   const [ytEmbedId, setYtEmbedId] = useState<string | null>(null);
+  const [ytEmbedTitle, setYtEmbedTitle] = useState<string | null>(null);
+
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const desktopBridge = (typeof window !== 'undefined'
+    ? (window as unknown as { bpaDesktop?: BpaDesktopBridge }).bpaDesktop
+    : undefined);
 
   const handleVideoImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -35,13 +73,59 @@ export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
   const parseYouTubeId = (raw: string): string | null => {
     const trimmed = raw.trim();
     if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
-    const match = trimmed.match(/(?:v=|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/);
+    const match = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/);
     return match ? match[1] : null;
   };
 
   const loadYouTube = () => {
     const id = parseYouTubeId(ytInput);
-    if (id) setYtEmbedId(id);
+    if (id) {
+      setYtEmbedId(id);
+      setYtEmbedTitle(null);
+      onNowPlayingChange?.({ title: `YouTube Video (${id})`, active: true });
+    }
+  };
+
+  const runYouTubeSearch = async (rawQuery?: string) => {
+    const q = (rawQuery ?? ytSearchQuery).trim();
+    if (!q) return;
+    setYtSearchQuery(q);
+    setYtSearching(true);
+    setYtSearchError(null);
+
+    try {
+      if (desktopBridge?.searchYouTube) {
+        const res = await desktopBridge.searchYouTube(q);
+        setYtResults(res.items || []);
+        if (res.error) setYtSearchError(res.error);
+        else if (!res.items || res.items.length === 0) {
+          setYtSearchError('Tidak ada hasil ditemukan. Coba kata kunci lain atau buka Jendela YouTube.');
+        }
+      } else {
+        const resp = await fetch(`/api/youtube-search?q=${encodeURIComponent(q)}`);
+        const data = await resp.json();
+        if (!resp.ok) {
+          setYtSearchError(data?.error || 'Pencarian YouTube gagal.');
+          setYtResults([]);
+        } else {
+          setYtResults(Array.isArray(data?.items) ? data.items : []);
+          if (!data?.items?.length) {
+            setYtSearchError('Tidak ada hasil ditemukan. Coba kata kunci lain.');
+          }
+        }
+      }
+    } catch {
+      setYtSearchError('Koneksi internet diperlukan untuk mencari video YouTube.');
+      setYtResults([]);
+    } finally {
+      setYtSearching(false);
+    }
+  };
+
+  const openFullYouTube = (urlOrQuery?: string) => {
+    if (desktopBridge?.openYouTubeWindow) {
+      desktopBridge.openYouTubeWindow(urlOrQuery || ytSearchQuery.trim() || undefined);
+    }
   };
 
   const applyPodcastPreset = (target: '-16' | '-14') => {
@@ -65,12 +149,16 @@ export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
     );
   };
 
+  const externalYtHref = ytSearchQuery.trim()
+    ? `https://www.youtube.com/results?search_query=${encodeURIComponent(ytSearchQuery.trim())}`
+    : 'https://www.youtube.com';
+
   return (
     <div className="h-full overflow-y-auto p-6 space-y-6 bg-[#0A0A0D] studio-view-enter">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-[#C8A96A]">
-            <Film className="w-3.5 h-3.5" /> Broadcast, Video Sync & Authorized External Media
+            <Film className="w-3.5 h-3.5" /> Broadcast, Video Sync & YouTube Reference
           </div>
           <h2 className="font-[Plus_Jakarta_Sans] text-2xl font-bold text-white mt-0.5">Media & Broadcast Suite</h2>
         </div>
@@ -101,7 +189,7 @@ export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
               tab === 'external' ? 'bg-[#C8A96A] text-black' : 'text-zinc-400 hover:text-white'
             }`}
           >
-            <Globe className="w-3.5 h-3.5" /> External Media
+            <Globe className="w-3.5 h-3.5" /> YouTube
           </button>
         </div>
       </div>
@@ -204,59 +292,199 @@ export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
               <Film className="w-8 h-8 text-zinc-600 mb-3" />
               <div className="text-sm font-medium text-zinc-300">No video loaded yet</div>
               <p className="text-xs text-zinc-500 mt-1 max-w-md">
-                Click "Import Video File" to preview your local video alongside the BPA audio workstation.
+                Click &quot;Import Video File&quot; to preview your local video alongside the BPA audio workstation.
               </p>
             </div>
           )}
         </div>
       )}
 
-      {/* EXTERNAL AUTHORIZED MEDIA */}
+      {/* YOUTUBE DIRECT SEARCH & PLAYER (NO COPY-PASTE LINK!) */}
       {tab === 'external' && (
-        <div className="studio-panel rounded-lg p-5 space-y-4">
-          <div className="flex items-start gap-3">
-            <Radio className="w-4 h-4 text-[#C8A96A] mt-0.5 shrink-0" />
-            <div>
-              <h3 className="text-sm font-semibold text-white">Authorized Online Media & Official YouTube Player</h3>
-              <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                Uses the official YouTube embed player only. Does not extract, download, or bypass DRM protections.
-                For Windows loopback / Stereo Mix routing into the mixer console, enable your OS virtual cable or loopback input in the Recording Studio.
-              </p>
+        <div className="studio-panel rounded-lg p-5 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <Radio className="w-4 h-4 text-[#C8A96A] mt-0.5 shrink-0" />
+              <div>
+                <h3 className="text-sm font-semibold text-white">Cari & Putar YouTube Langsung (Tanpa Salin Link)</h3>
+                <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                  Ketik judul lagu atau klik kategori cepat di bawah untuk langsung memutar lewat pemutar YouTube resmi (tidak mengunduh/membongkar DRM).
+                  Untuk masuk ke Mixer/DSP Rack di Windows, aktifkan <strong>Stereo Mix</strong> atau <em>VB-Cable</em> di menu <strong>Recording</strong>.
+                </p>
+              </div>
             </div>
+
+            {desktopBridge?.openYouTubeWindow ? (
+              <button
+                type="button"
+                onClick={() => openFullYouTube()}
+                className="h-9 px-3.5 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-500 text-white flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> Buka Jendela YouTube
+              </button>
+            ) : (
+              <a
+                href={externalYtHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-9 px-3.5 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-500 text-white flex items-center gap-1.5 shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> Buka YouTube
+              </a>
+            )}
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          {/* Direct In-App Search Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              runYouTubeSearch();
+            }}
+            className="flex flex-wrap gap-2"
+          >
+            <div className="relative flex-1 min-w-[240px]">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Ketik judul lagu, artis, atau musik (contoh: Dangdut Koplo, Cek Sound)..."
+                value={ytSearchQuery}
+                onChange={(e) => setYtSearchQuery(e.target.value)}
+                className="w-full h-10 pl-9 pr-3 text-xs rounded-md bg-[#0E0E13] border border-white/15 text-white focus:outline-none focus:border-[#C8A96A]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={ytSearching}
+              className="h-10 px-5 text-xs font-bold rounded-md accent-btn flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {ytSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+              Cari Lagu
+            </button>
+          </form>
+
+          {/* 1-Click Quick Genre Buttons */}
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_YT_TOPICS.map((topic) => (
+              <button
+                key={topic}
+                type="button"
+                onClick={() => runYouTubeSearch(topic)}
+                className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-[#16161E] hover:bg-[#232330] border border-white/10 text-zinc-300 hover:text-white cursor-pointer"
+              >
+                {topic}
+              </button>
+            ))}
+          </div>
+
+          {/* Active Player */}
+          {ytEmbedId && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#E6CFA0] truncate">
+                  {ytEmbedTitle || 'Sedang diputar di YouTube Player Resmi'}
+                </span>
+                {desktopBridge?.openYouTubeWindow && (
+                  <button
+                    type="button"
+                    onClick={() => openFullYouTube(`https://www.youtube.com/watch?v=${ytEmbedId}`)}
+                    className="text-[11px] text-sky-400 hover:text-sky-300 flex items-center gap-1 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" /> Putar di Jendela Penuh (jika embed dibatasi)
+                  </button>
+                )}
+              </div>
+              <div className="aspect-video w-full max-w-3xl rounded-lg overflow-hidden border border-white/15 bg-black">
+                <iframe
+                  key={ytEmbedId}
+                  title="Official YouTube Media Player"
+                  src={`https://www.youtube-nocookie.com/embed/${ytEmbedId}?autoplay=1&rel=0`}
+                  className="w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Error Notice */}
+          {ytSearchError && (
+            <div className="p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+              {ytSearchError}
+            </div>
+          )}
+
+          {/* Search Results Video Grid */}
+          {ytResults.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 pt-1">
+              {ytResults.map((item) => {
+                const isActive = ytEmbedId === item.videoId;
+                return (
+                  <button
+                    key={item.videoId}
+                    type="button"
+                    onClick={() => {
+                      setYtEmbedId(item.videoId);
+                      setYtEmbedTitle(item.title);
+                      onNowPlayingChange?.({ title: item.title, active: true });
+                    }}
+                    className={`group rounded-lg overflow-hidden border text-left transition-all cursor-pointer bg-[#121218] ${
+                      isActive ? 'border-[#C8A96A] ring-1 ring-[#C8A96A]/50' : 'border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="relative aspect-video bg-black overflow-hidden">
+                      <img
+                        src={item.thumbnail}
+                        alt={item.title}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                      {item.duration && (
+                        <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 font-mono text-[10px] font-semibold text-white">
+                          {item.duration}
+                        </span>
+                      )}
+                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 flex items-center justify-center transition-colors">
+                        <span className="w-9 h-9 rounded-full bg-[#C8A96A]/90 text-black flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-lg">
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-2.5 space-y-1">
+                      <div className="text-xs font-semibold text-white line-clamp-2 leading-snug">{item.title}</div>
+                      <div className="text-[10px] text-zinc-400 truncate">
+                        {item.channel}{item.views ? ` · ${item.views}` : ''}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {!ytEmbedId && ytResults.length === 0 && !ytSearching && !ytSearchError && (
+            <div className="h-36 rounded-lg border border-white/[0.06] bg-[#09090D] flex items-center justify-center text-xs text-zinc-500 text-center px-4">
+              Ketik judul lagu di kotak pencarian di atas atau klik salah satu kategori cepat untuk langsung memutar tanpa salin link.
+            </div>
+          )}
+
+          {/* Optional Manual Link Paste */}
+          <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-zinc-500">Atau tempel link manual:</span>
             <input
               type="text"
-              placeholder="Paste official YouTube URL or video ID..."
+              placeholder="URL YouTube / video ID (opsional)..."
               value={ytInput}
               onChange={(e) => setYtInput(e.target.value)}
-              className="flex-1 min-w-[240px] h-9 px-3 text-xs rounded-md bg-[#0E0E13] border border-white/10 text-white focus:outline-none focus:border-[#C8A96A]"
+              className="flex-1 min-w-[200px] h-8 px-2.5 text-[11px] rounded-md bg-[#0E0E13] border border-white/10 text-white focus:outline-none focus:border-[#C8A96A]"
             />
             <button
               type="button"
               onClick={loadYouTube}
-              className="h-9 px-4 text-xs font-semibold rounded-md accent-btn cursor-pointer"
+              className="h-8 px-3 text-[11px] font-medium rounded-md bg-[#1D1D26] hover:bg-[#272734] border border-white/10 text-zinc-200 cursor-pointer"
             >
-              Load Official Embed
+              Muat Link
             </button>
           </div>
-
-          {ytEmbedId ? (
-            <div className="aspect-video w-full max-w-3xl rounded-lg overflow-hidden border border-white/10 bg-black">
-              <iframe
-                title="Official YouTube Media Player"
-                src={`https://www.youtube-nocookie.com/embed/${ytEmbedId}`}
-                className="w-full h-full"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-            </div>
-          ) : (
-            <div className="h-44 rounded-lg border border-white/[0.06] bg-[#09090D] flex items-center justify-center text-xs text-zinc-500">
-              Enter an official YouTube link above to audition authorized reference media inside the studio.
-            </div>
-          )}
         </div>
       )}
     </div>

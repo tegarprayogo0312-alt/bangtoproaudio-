@@ -29,6 +29,82 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'BPA Professional DAW Studio Server' });
 });
 
+app.get('/api/youtube-search', async (req, res) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!query) {
+      res.json({ items: [] });
+      return;
+    }
+    const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=id&gl=ID`;
+    const resp = await fetch(ytUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+    });
+    if (!resp.ok) {
+      res.status(502).json({ items: [], error: `YouTube HTTP ${resp.status}` });
+      return;
+    }
+    const html = await resp.text();
+    const match = html.match(/var ytInitialData\s*=\s*(\{.+?\});<\/script>/s);
+    if (!match) {
+      res.json({ items: [] });
+      return;
+    }
+    const data = JSON.parse(match[1]);
+    const items: Array<{
+      videoId: string;
+      title: string;
+      channel: string;
+      duration: string;
+      views: string;
+      thumbnail: string;
+    }> = [];
+    const seen = new Set<string>();
+
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== 'object' || items.length >= 12) return;
+      if (Array.isArray(node)) {
+        for (const el of node) walk(el);
+        return;
+      }
+      const rec = node as Record<string, any>;
+      if (rec.videoRenderer && rec.videoRenderer.videoId) {
+        const v = rec.videoRenderer;
+        const id = String(v.videoId);
+        if (/^[a-zA-Z0-9_-]{11}$/.test(id) && !seen.has(id)) {
+          seen.add(id);
+          items.push({
+            videoId: id,
+            title:
+              v.title?.runs?.map((r: { text: string }) => r.text).join('') ||
+              v.title?.simpleText ||
+              'YouTube Video',
+            channel:
+              v.ownerText?.runs?.map((r: { text: string }) => r.text).join('') ||
+              v.longBylineText?.runs?.map((r: { text: string }) => r.text).join('') ||
+              'YouTube',
+            duration: v.lengthText?.simpleText || '',
+            views: v.shortViewCountText?.simpleText || '',
+            thumbnail: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+          });
+        }
+        return;
+      }
+      for (const k of Object.keys(rec)) walk(rec[k]);
+    };
+
+    walk(data);
+    res.json({ items });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Gagal mencari video YouTube.';
+    res.status(500).json({ items: [], error: message });
+  }
+});
+
 app.get('/api/download-windows-package', (_req, res) => {
   try {
     const rootDir = __dirname;
