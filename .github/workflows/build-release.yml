@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-windows-exe:
     runs-on: windows-latest
@@ -73,8 +76,44 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
+      - name: Rename APK for release
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk BPA_PROFESSIONAL_DAW_STUDIO_v2.4.0.apk
+
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: BPA-DAW-Android-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: BPA_PROFESSIONAL_DAW_STUDIO_v2.4.0.apk
+          if-no-files-found: error
+
+  publish-release:
+    needs: [ build-windows-exe, build-android-apk ]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: List downloaded binaries
+        run: ls -lhR release-assets
+
+      - name: Publish direct download links on GitHub Releases
+        run: |
+          TAG="v2.4.0"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release-assets/BPA-DAW-Windows-EXE/*.exe \
+              release-assets/BPA-DAW-Android-APK/*.apk \
+              --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" \
+              release-assets/BPA-DAW-Windows-EXE/*.exe \
+              release-assets/BPA-DAW-Android-APK/*.apk \
+              --repo "${{ github.repository }}" \
+              --title "BPA Professional DAW Studio v2.4.0" \
+              --notes "Unduhan langsung Windows Installer (.exe), Portable (.exe), dan Android (.apk) — BANGTO PRO AUDIO."
+          fi
