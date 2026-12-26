@@ -13,12 +13,17 @@ import {
   Sparkles,
   Headphones,
   ArrowUpRight,
+  Cable,
+  Tv,
 } from 'lucide-react';
 import type { DawProject, ViewId } from '../../types/daw';
 import { SESSION_TEMPLATES } from '../../audio/presets';
 import HERO_IMG from '../../assets/images/bpa_studio_hero_1798238996564.jpg';
-import LIVE_IMG from '../../assets/images/bpa_live_stage_1798238997003.jpg';
-import MASTER_IMG from '../../assets/images/bpa_mastering_suite_1798238995431.jpg';
+import DLMS_PHOTO from '../../assets/images/dlms_rack_unit_1798255629789.jpg';
+import MIXER_PHOTO from '../../assets/images/digital_mixer_console_1798255633118.jpg';
+import GUITAR_PHOTO from '../../assets/images/electric_acoustic_guitar_1798257103319.jpg';
+import TUBE_PREAMP_PHOTO from '../../assets/images/tube_preamp_rack_1798257105790.jpg';
+import PA_SPEAKER_PHOTO from '../../assets/images/pa_line_array_speakers_1798257106294.jpg';
 import DJ_IMG from '../../assets/images/bpa_dj_booth_1798238997748.jpg';
 
 interface DashboardViewProps {
@@ -53,18 +58,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRecoverSession,
 }) => {
   const studios: { id: ViewId; title: string; subtitle: string; icon: React.ReactNode; image?: string }[] = [
-    { id: 'mastering', title: 'Mastering Suite', subtitle: 'EQ, M/S Imager, LUFS & WAV Bounce', icon: <AudioWaveform className="w-4 h-4" />, image: MASTER_IMG },
-    { id: 'live', title: 'Live Sound System', subtitle: 'FOH Console & 4-Way Crossover', icon: <Radio className="w-4 h-4" />, image: LIVE_IMG },
-    { id: 'dj', title: 'DJ Workstation', subtitle: 'Dual Decks, Hot Cues & Beat Sync', icon: <Disc3 className="w-4 h-4" />, image: DJ_IMG },
+    { id: 'live', title: 'DLMS, Tube Preamp, Power Amps & Speakers', subtitle: 'DSP 408 LCD, Tube Master 800, 4-Amp Rack & Line Array PA', icon: <Radio className="w-4 h-4" />, image: DLMS_PHOTO },
+    { id: 'midi', title: 'Electric & Acoustic Guitar, Tube Amp, Drum & Piano', subtitle: 'Strat Clean, Dreadnought, Velocity-50 4×12 Stack & Grand Piano', icon: <Piano className="w-4 h-4" />, image: GUITAR_PHOTO },
+    { id: 'mixer', title: 'Digital Mixing Console', subtitle: 'AURA-X 32D Faders, Channel EQ, Vocal FX & Snapshots', icon: <Sliders className="w-4 h-4" />, image: MIXER_PHOTO },
+    { id: 'plugins', title: 'Tube Preamp, Vocal FX & 14 VST Plugins', subtitle: 'Dual 31-Band EQ (A/B Pisah), De-Esser, ADT Doubler & Rack', icon: <Cpu className="w-4 h-4" />, image: TUBE_PREAMP_PHOTO },
+    { id: 'mastering', title: 'PA Speakers & Mastering Suite', subtitle: 'Studio Reference Monitoring, Anti-Sember Limiter & WAV Export', icon: <AudioWaveform className="w-4 h-4" />, image: PA_SPEAKER_PHOTO },
+    { id: 'dj', title: 'DJ Workstation', subtitle: 'Dual Decks, Hot Cues, Pitch Sync & Crossfader', icon: <Disc3 className="w-4 h-4" />, image: DJ_IMG },
   ];
 
   const quickTools: { id: ViewId; label: string; desc: string; icon: React.ReactNode }[] = [
     { id: 'arranger', label: 'Arranger Engine', desc: 'Multitrack timeline & waveforms', icon: <AudioWaveform className="w-4 h-4" /> },
-    { id: 'mixer', label: 'Digital Mixer', desc: 'Console strips, EQ & snapshots', icon: <Sliders className="w-4 h-4" /> },
-    { id: 'recording', label: 'Recording Studio', desc: 'Mic input, takes & comping', icon: <Mic className="w-4 h-4" /> },
-    { id: 'midi', label: 'MIDI & Instruments', desc: 'Piano roll & 16-step sequencer', icon: <Piano className="w-4 h-4" /> },
-    { id: 'plugins', label: 'DSP Plugin Rack', desc: 'EQ, Comp, Reverb, Delay, 31-Band', icon: <Cpu className="w-4 h-4" /> },
-    { id: 'library', label: 'Sample & Presets', desc: 'Kendang, Ketipung, Rebana & kits', icon: <Headphones className="w-4 h-4" /> },
+    { id: 'mixer', label: 'Digital Mixer', desc: 'AURA-X 32D console & snapshots', icon: <Sliders className="w-4 h-4" /> },
+    { id: 'live', label: 'DLMS, Preamp & Amps', desc: 'DSP 408, Tube Pre, 4 Amps & PA', icon: <Radio className="w-4 h-4" /> },
+    { id: 'plugins', label: 'DSP & Vocal VSTs', desc: '14 VSTs, Vocal FX & Dual 31-Band', icon: <Cpu className="w-4 h-4" /> },
+    { id: 'patchbay', label: 'Cable Patchbay', desc: 'XLR / TRS hardware routing matrix', icon: <Cable className="w-4 h-4" /> },
+    { id: 'midi', label: 'Guitar, Drum & Piano', desc: 'Guitars, 4×12 Tube Amp & Drums', icon: <Piano className="w-4 h-4" /> },
+    { id: 'media', label: 'Live Broadcast / YT', desc: 'Soundcard loopback & streaming', icon: <Tv className="w-4 h-4" /> },
+    { id: 'recording', label: 'Recording Studio', desc: 'ASIO / Soundcard mic & comping', icon: <Mic className="w-4 h-4" /> },
+    { id: 'library', label: 'Sample & Presets', desc: 'Guitar, Bass, Drums & Studio Kits', icon: <Headphones className="w-4 h-4" /> },
     { id: 'ai', label: 'AI Audio Engineer', desc: 'Live spectrum & mix guidance', icon: <Sparkles className="w-4 h-4" /> },
   ];
 
@@ -257,8 +268,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Studio Modules Directory */}
       <section className="studio-panel rounded-lg p-5">
-        <h2 className="font-[Plus_Jakarta_Sans] text-base font-semibold text-white mb-4">Workstation Modules</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+        <h2 className="font-[Plus_Jakarta_Sans] text-base font-semibold text-white mb-4">Workstation Modules (Fullset Suite)</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {quickTools.map((qt) => (
             <button
               key={qt.id}

@@ -286,6 +286,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           {deviceStatus && <span className="text-[11px] text-emerald-400">{deviceStatus}</span>}
         </div>
+
+        <div className="pt-3 border-t border-white/[0.06] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-zinc-200">Audio Clarity Profile (Master Engine)</span>
+            <span className="text-[10px] font-mono text-zinc-500">HPF Sub-Rumble · De-Mud · High-Air Shelf</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {(
+              [
+                { id: 'studio', label: 'Studio Clarity', desc: 'Bersih, jernih & balance' },
+                { id: 'vocal', label: 'Vocal Presence', desc: 'Vokal maju & tajam' },
+                { id: 'live', label: 'Live FOH Punch', desc: 'Kencang, sub rapi' },
+                { id: 'flat', label: 'Flat Reference', desc: 'Netral tanpa pewarnaan' },
+              ] as const
+            ).map((mode) => {
+              const active = (settings.clarityMode || 'studio') === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({ clarityMode: mode.id });
+                    audioEngine.setClarityMode(mode.id);
+                    setDeviceStatus(`Profil clarity aktif: ${mode.label}`);
+                  }}
+                  className={`p-2.5 rounded-md border text-left transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#C8A96A]/18 border-[#C8A96A]/65 text-white'
+                      : 'bg-[#121219] border-white/[0.07] text-zinc-300 hover:border-white/20'
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold">{mode.label}</div>
+                  <div className="text-[10px] text-zinc-400 mt-0.5">{mode.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </section>
 
       {/* Performance Center & Audio Engine */}
@@ -323,15 +361,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
               Enable Local Autosave & Recovery
             </label>
-            <button
-              type="button"
-              onClick={toggleTone}
-              className={`h-8 px-3 text-xs font-medium rounded-md border cursor-pointer ${
-                toneActive ? 'bg-amber-500 text-black border-amber-400' : 'bg-[#1A1A22] border-white/10 text-zinc-200'
-              }`}
-            >
-              {toneActive ? 'Stop 1 kHz Test Tone' : 'Play 1 kHz Test Tone'}
-            </button>
+            <span className="text-[10px] font-mono text-zinc-500">4× Oversampled Master Saturation · 28 Hz HPF</span>
           </div>
         </section>
 

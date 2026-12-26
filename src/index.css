@@ -30,6 +30,32 @@ body,
   color: #e8e8ed;
   font-family: "Manrope", system-ui, sans-serif;
   letter-spacing: 0.005em;
+  -webkit-tap-highlight-color: transparent;
+}
+
+*,
+*::before,
+*::after {
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+button,
+a,
+input,
+select,
+[role="button"],
+[role="slider"] {
+  -webkit-tap-highlight-color: transparent !important;
+  touch-action: manipulation;
+  outline: none !important;
+}
+
+button:focus,
+button:active,
+button:focus-visible,
+[role="slider"]:focus,
+[role="slider"]:focus-visible {
+  outline: none !important;
 }
 
 /* Custom sleek studio scrollbars */

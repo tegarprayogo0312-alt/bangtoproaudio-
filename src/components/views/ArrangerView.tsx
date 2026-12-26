@@ -192,7 +192,7 @@ export const ArrangerView: React.FC<ArrangerViewProps> = ({
     onUpdateProject((p) => ({ ...p, tracks: p.tracks.filter((t) => t.id !== trackId) }), true);
   };
 
-  const addSampleClipToTrack = (trackId: string, sampleId: SampleId = 'ketipung_dut') => {
+  const addSampleClipToTrack = (trackId: string, sampleId: SampleId = 'guitar_clean') => {
     const startBar = Math.min(project.totalBars - 2, Math.floor(playheadBar));
     const clipId = `cl-${Date.now()}`;
     onUpdateProject(
@@ -549,7 +549,7 @@ export const ArrangerView: React.FC<ArrangerViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); addSampleClipToTrack(track.id, track.clips[0]?.sampleId || 'ketipung_dut'); }}
+                          onClick={(e) => { e.stopPropagation(); addSampleClipToTrack(track.id, track.clips[0]?.sampleId || 'guitar_clean'); }}
                           title="Add Clip at Playhead"
                           className="h-4 px-1.5 text-[9px] rounded bg-[#23232C] text-zinc-300 hover:text-white cursor-pointer"
                         >

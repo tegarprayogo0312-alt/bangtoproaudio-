@@ -11,6 +11,13 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
+app.use((_req, res, next) => {
+  res.setHeader(
+    'Permissions-Policy',
+    'display-capture=*, microphone=*, autoplay=*, speaker-selection=*',
+  );
+  next();
+});
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -163,7 +170,7 @@ app.post('/api/ai-engineer', async (req, res) => {
     const contextBlock = JSON.stringify(projectContext ?? {}, null, 2);
 
     const systemInstruction = `You are a Principal Mastering & Mixing Audio Engineer embedded inside BPA Professional DAW Studio Signature Ultimate Edition by BANGTO PRO AUDIO.
-You specialize in Indonesian & global audio production: Dangdut, Ketipung/Kendang, Campursari, Electone, Hadroh, Kuda Lumping, Ndolalak, Live Sound Lapangan, Pop, Rock, Jazz, DJ Club, and Podcast Broadcast.
+You specialize in global & Indonesian studio audio production: Electric & Acoustic Guitar, Tube Guitar Amps, Vacuum Tube Preamps, Acoustic Drums, Concert Grand Piano, FOH Live Sound Line Array & DLMS, Pop, Rock, Jazz, Funk, DJ Club, and Broadcast Mastering.
 Analyze the provided REAL measured audio telemetry from the Web Audio Engine and project context. Give concise, practical, mathematically sound engineering advice. Never invent fake measurements that contradict the telemetry.
 Respond in the same language the user writes in (Bahasa Indonesia if prompted in Indonesian, English otherwise).`;
 

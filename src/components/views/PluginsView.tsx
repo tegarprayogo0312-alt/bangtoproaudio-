@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { RotateCcw, Power, LayoutGrid, SlidersHorizontal, Layers } from 'lucide-react';
+import { RotateCcw, Power, LayoutGrid, SlidersHorizontal, Layers, Cpu } from 'lucide-react';
 import type {
   ChannelDSP,
   DawProject,
@@ -10,6 +10,7 @@ import type {
 import { DEFAULT_CHANNEL_DSP } from '../../audio/presets';
 import { FlightCaseRack } from '../racks/FlightCaseRack';
 import { WalnutStudioRack } from '../racks/WalnutStudioRack';
+import { VstPluginSuite } from '../racks/VstPluginSuite';
 import { EqCurveCanvas, SpectrumCanvas } from '../StudioControls';
 
 interface PluginsViewProps {
@@ -21,7 +22,7 @@ interface PluginsViewProps {
   onUpdateProject: (updater: (prev: DawProject) => DawProject, pushUndo?: boolean) => void;
 }
 
-type RackMode = 'flight_case' | 'walnut_wall' | 'both';
+type RackMode = 'vst_plugins' | 'flight_case' | 'walnut_wall' | 'both';
 
 export const PluginsView: React.FC<PluginsViewProps> = ({
   project,
@@ -31,7 +32,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
   onSelectTrack,
   onUpdateProject,
 }) => {
-  const [rackMode, setRackMode] = useState<RackMode>('both');
+  const [rackMode, setRackMode] = useState<RackMode>('vst_plugins');
   const [abState, setAbState] = useState<'A' | 'B'>('A');
   const [snapshotB, setSnapshotB] = useState<ChannelDSP | null>(null);
   const [showAnalyzers, setShowAnalyzers] = useState(false);
@@ -81,9 +82,10 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
           <div className="flex items-center bg-[#14141C] border border-white/10 rounded-md p-0.5">
             {(
               [
-                { id: 'both', label: 'Semua Rak (Foto 1 + 2)', icon: <Layers className="w-3.5 h-3.5" /> },
-                { id: 'flight_case', label: 'Rak 1: Flight Case (8 Unit)', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
-                { id: 'walnut_wall', label: 'Rak 2: Kayu Studio (2 Kolom)', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+                { id: 'vst_plugins', label: 'Plugin VST (1-per-1)', icon: <Cpu className="w-3.5 h-3.5" /> },
+                { id: 'flight_case', label: 'Rak 1: Flight Case', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
+                { id: 'walnut_wall', label: 'Rak 2: Kayu Studio', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+                { id: 'both', label: 'Semua Rak', icon: <Layers className="w-3.5 h-3.5" /> },
               ] as { id: RackMode; label: string; icon: React.ReactNode }[]
             ).map((btn) => (
               <button
@@ -98,7 +100,9 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
               >
                 {btn.icon}
                 <span className="hidden sm:inline">{btn.label}</span>
-                <span className="sm:hidden">{btn.id === 'both' ? 'Semua' : btn.id === 'flight_case' ? 'Rak 1' : 'Rak 2'}</span>
+                <span className="sm:hidden">
+                  {btn.id === 'vst_plugins' ? 'VST' : btn.id === 'both' ? 'Semua' : btn.id === 'flight_case' ? 'Rak 1' : 'Rak 2'}
+                </span>
               </button>
             ))}
           </div>
@@ -185,6 +189,17 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
               <SpectrumCanvas height={110} />
             </div>
           </div>
+        )}
+
+        {rackMode === 'vst_plugins' && (
+          <VstPluginSuite
+            project={project}
+            track={track}
+            masterMeters={masterMeters}
+            trackMeters={trackMeters}
+            onUpdateDsp={updateDsp}
+            onUpdateMaster={updateMaster}
+          />
         )}
 
         {(rackMode === 'flight_case' || rackMode === 'both') && (

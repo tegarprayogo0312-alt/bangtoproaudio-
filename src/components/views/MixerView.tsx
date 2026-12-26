@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Camera, Copy, ClipboardPaste, RotateCcw, Sliders } from 'lucide-react';
+import { Camera, Copy, ClipboardPaste, RotateCcw, Sliders, ChevronDown, ChevronUp } from 'lucide-react';
 import type { ChannelDSP, DawProject, MeterLevels, TrackMeterLevel } from '../../types/daw';
 import { ChannelFader, PeakMeterBar, RotaryKnob } from '../StudioControls';
 import { audioEngine } from '../../audio/engine';
+import { InteractiveDigitalMixer } from '../racks/InteractiveDigitalMixer';
 
 interface MixerViewProps {
   project: DawProject;
@@ -21,6 +22,12 @@ export const MixerView: React.FC<MixerViewProps> = ({
 }) => {
   const [clipboardDsp, setClipboardDsp] = useState<ChannelDSP | null>(null);
   const [snapshotName, setSnapshotName] = useState('');
+  const [showConsoleHardware, setShowConsoleHardware] = useState(true);
+  const [selectedTrackId, setSelectedTrackId] = useState<string>(project.tracks[0]?.id ?? '');
+
+  const activeTrackId = project.tracks.some((t) => t.id === selectedTrackId)
+    ? selectedTrackId
+    : (project.tracks[0]?.id ?? '');
 
   const updateTrackDsp = (trackId: string, patch: Partial<ChannelDSP>) => {
     onUpdateProject(
@@ -32,8 +39,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
     );
   };
 
-  const saveSnapshot = () => {
-    const label = snapshotName.trim() || `Scene ${project.snapshots.length + 1}`;
+  const saveSnapshot = (customName?: string) => {
+    const label = (customName ?? snapshotName).trim() || `Scene ${project.snapshots.length + 1}`;
     const snap = {
       id: `snap-${Date.now()}`,
       name: label,
@@ -44,7 +51,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
       masterGainDb: project.master.masterGainDb,
     };
     onUpdateProject((p) => ({ ...p, snapshots: [...p.snapshots, snap] }), true);
-    setSnapshotName('');
+    if (customName === undefined) setSnapshotName('');
   };
 
   const recallSnapshot = (snapId: string) => {
@@ -64,9 +71,9 @@ export const MixerView: React.FC<MixerViewProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col studio-view-enter">
+    <div className="h-full overflow-y-auto bg-[#0A0A0D] studio-view-enter">
       {/* Console Top Bar: Snapshots & VCA Groups */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-4 px-5 py-2.5 border-b border-white/[0.07] bg-[#101015]">
+      <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-4 px-5 py-2.5 border-b border-white/[0.07] bg-[#101015]/95 backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-white mr-1">Snapshots:</span>
           {project.snapshots.map((snap) => (
@@ -89,7 +96,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
             />
             <button
               type="button"
-              onClick={saveSnapshot}
+              onClick={() => saveSnapshot()}
               className="h-7 px-2.5 text-xs font-medium rounded accent-btn flex items-center gap-1 cursor-pointer"
             >
               <Camera className="w-3 h-3" /> Save
@@ -97,24 +104,56 @@ export const MixerView: React.FC<MixerViewProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => audioEngine.resetClipCounter()}
-          className="h-7 px-2.5 text-xs rounded bg-[#1A1A22] border border-white/10 text-zinc-300 hover:text-white flex items-center gap-1.5 cursor-pointer"
-        >
-          <RotateCcw className="w-3 h-3" /> Reset Clip Indicators
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowConsoleHardware((s) => !s)}
+            className="h-7 px-2.5 text-xs rounded bg-[#1A1A22] border border-white/10 text-[#E6CFA0] hover:text-white flex items-center gap-1 cursor-pointer"
+          >
+            {showConsoleHardware ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            Interactive Digital Console
+          </button>
+          <button
+            type="button"
+            onClick={() => audioEngine.resetClipCounter()}
+            className="h-7 px-2.5 text-xs rounded bg-[#1A1A22] border border-white/10 text-zinc-300 hover:text-white flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" /> Reset Clip Indicators
+          </button>
+        </div>
       </div>
 
-      {/* Console Strip Area */}
-      <div className="flex-1 flex overflow-x-auto overflow-y-hidden p-4 gap-2.5 bg-[#0A0A0D]">
+      {/* Photorealistic Interactive Digital Mixing Console (Matching DLMS Architecture) */}
+      {showConsoleHardware && (
+        <div className="p-4 pb-2">
+          <InteractiveDigitalMixer
+            project={project}
+            selectedTrackId={activeTrackId}
+            onSelectTrack={setSelectedTrackId}
+            trackMeters={trackMeters}
+            masterMeters={masterMeters}
+            onUpdateTrackDsp={updateTrackDsp}
+            onUpdateProject={onUpdateProject}
+            onSaveSnapshot={saveSnapshot}
+            onRecallSnapshot={recallSnapshot}
+            onOpenTrackPlugins={onOpenTrackPlugins}
+          />
+        </div>
+      )}
+
+      {/* Independent Multi-Channel Motorized Fader Bank */}
+      <div className="flex overflow-x-auto overflow-y-hidden p-4 gap-2.5 min-h-[485px]">
         {project.tracks.map((track) => {
           const meter = trackMeters[track.id] || { peak: 0, rms: 0, hold: 0, clipped: false };
           const d = track.dsp;
+          const isSelected = track.id === activeTrackId;
           return (
             <div
               key={track.id}
-              className="w-[114px] shrink-0 h-full rounded-lg studio-panel flex flex-col overflow-hidden"
+              onPointerDown={() => setSelectedTrackId(track.id)}
+              className={`w-[114px] shrink-0 rounded-lg studio-panel flex flex-col overflow-hidden transition-colors ${
+                isSelected ? 'border-sky-400/50' : ''
+              }`}
             >
               {/* Color Strip & Name */}
               <div className="h-1.5 w-full shrink-0" style={{ backgroundColor: track.color }} />

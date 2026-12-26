@@ -421,7 +421,7 @@ export const FlightCaseRack: React.FC<FlightCaseRackProps> = ({
             <div className="flex items-center gap-4 sm:gap-6">
               <HardwareKnob label="Threshold" value={d.compThreshold} min={-40} max={0} step={0.5} defaultValue={-18} capColor="red" size={38} unit="dB" onChange={(v) => onUpdateDsp({ compThreshold: v, compEnabled: true })} />
               <HardwareKnob label="Ratio" value={d.compRatio} min={1} max={20} step={0.5} defaultValue={3} capColor="blue" size={38} unit=":1" onChange={(v) => onUpdateDsp({ compRatio: v, compEnabled: true })} />
-              <HardwareKnob label="Output Gain" value={d.inputGainDb} min={-18} max={18} step={0.5} defaultValue={0} capColor="green" size={38} unit="dB" onChange={(v) => onUpdateDsp({ inputGainDb: v })} />
+              <HardwareKnob label="Make-Up" value={d.compMakeupDb ?? 0} min={-12} max={12} step={0.5} defaultValue={0} capColor="green" size={38} unit="dB" onChange={(v) => onUpdateDsp({ compMakeupDb: v, compEnabled: true })} />
             </div>
             <div className="flex flex-col gap-1 items-end">
               <LedLadderMeter value={vuTrackNorm} count={16} mode="signal" label="LEVEL · COMPRESSOR / LIMITER" />
@@ -430,7 +430,7 @@ export const FlightCaseRack: React.FC<FlightCaseRackProps> = ({
           </div>
         </RackChassis>
 
-        {/* UNIT 7: 160A Vintage Bronze/Brown Anodized Compressor/Limiter (Exact 2nd unit from Foto 1!) */}
+        {/* UNIT 7: 160A Vintage Bronze/Brown Anodized Compressor/Limiter */}
         <RackChassis finish="bronze" heightClass="min-h-[76px]" bypassed={!m.compEnabled}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-[82px]">
@@ -444,7 +444,7 @@ export const FlightCaseRack: React.FC<FlightCaseRackProps> = ({
             <div className="flex items-center gap-4 sm:gap-6">
               <HardwareKnob label="Threshold" value={m.compThresholdDb} min={-40} max={0} step={0.5} defaultValue={-16} capColor="red" size={38} unit="dB" onChange={(v) => onUpdateMaster({ compThresholdDb: v, compEnabled: true })} />
               <HardwareKnob label="Ratio" value={m.compRatio} min={1} max={20} step={0.5} defaultValue={2.5} capColor="blue" size={38} unit=":1" onChange={(v) => onUpdateMaster({ compRatio: v, compEnabled: true })} />
-              <HardwareKnob label="Ceiling" value={m.limiterCeilingDb} min={-6} max={0} step={0.1} defaultValue={-0.3} capColor="green" size={38} unit="dB" onChange={(v) => onUpdateMaster({ limiterCeilingDb: v })} />
+              <HardwareKnob label="Ceiling" value={m.limiterCeilingDb} min={-6} max={0} step={0.1} defaultValue={-1.0} capColor="green" size={38} unit="dB" onChange={(v) => onUpdateMaster({ limiterCeilingDb: v })} />
             </div>
             <div className="flex flex-col gap-1 items-end">
               <LedLadderMeter value={masterMeters.peakL} count={16} mode="signal" label="BUS LEVEL · COMPRESSOR / LIMITER" />
@@ -453,7 +453,7 @@ export const FlightCaseRack: React.FC<FlightCaseRackProps> = ({
           </div>
         </RackChassis>
 
-        {/* UNIT 8: DN 360 Tall Brushed Silver DUAL 31-Band Graphic Equalizer (Row A + Row B = 62 faders!) */}
+        {/* UNIT 8: DN 360 Tall Brushed Silver DUAL INDEPENDENT 31-Band Graphic Equalizer (Channel A Left ≠ Channel B Right) */}
         <RackChassis finish="silver" heightClass="min-h-[270px]" bypassed={!m.eq31Enabled}>
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-black/20">
@@ -462,16 +462,34 @@ export const FlightCaseRack: React.FC<FlightCaseRackProps> = ({
                   BPA TEKNIK
                 </span>
                 <span className="text-[9px] font-mono font-bold text-zinc-700">
-                  DN 360 GRAPHIC EQUALISER · DUAL CHANNEL (A + B)
+                  DN 360 GRAPHIC EQUALISER · DUAL INDEPENDENT (CH A LEFT / CH B RIGHT)
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onUpdateMaster({ eq31Gains: Array(31).fill(0) })}
+                  onClick={() => onUpdateMaster({ eq31Linked: !m.eq31Linked })}
+                  className={`px-2 py-0.5 rounded-[2px] text-[8.5px] font-bold border cursor-pointer ${
+                    m.eq31Linked
+                      ? 'bg-blue-600 text-white border-blue-800'
+                      : 'bg-emerald-700 text-white border-emerald-900'
+                  }`}
+                >
+                  {m.eq31Linked ? 'LINKED A+B' : 'PISAH A ≠ B'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateMaster({ eq31Gains: Array(31).fill(0), eq31LevelA: 0 })}
                   className="px-2 py-0.5 rounded-[2px] text-[8.5px] font-bold bg-zinc-200 hover:bg-white text-zinc-800 border border-zinc-500 cursor-pointer"
                 >
-                  FLAT ALL
+                  FLAT A
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateMaster({ eq31GainsB: Array(31).fill(0), eq31LevelB: 0 })}
+                  className="px-2 py-0.5 rounded-[2px] text-[8.5px] font-bold bg-zinc-200 hover:bg-white text-zinc-800 border border-zinc-500 cursor-pointer"
+                >
+                  FLAT B
                 </button>
                 <button
                   type="button"
@@ -487,47 +505,70 @@ export const FlightCaseRack: React.FC<FlightCaseRackProps> = ({
               </div>
             </div>
 
-            {(['A', 'B'] as const).map((bank) => (
-              <div key={bank} className="flex items-center gap-2 border border-black/15 rounded-[2px] px-2 py-1.5 bg-white/15">
-                <span className="text-xs font-black text-zinc-800 w-4 shrink-0 text-center">{bank}</span>
-                <div className="flex-1 overflow-x-auto">
-                  <div className="flex items-end gap-[2px] min-w-[710px]">
-                    {EQ31_FREQUENCIES.map((freq, idx) => {
-                      const label = freq >= 1000 ? `${(freq / 1000).toFixed(freq >= 10000 ? 0 : 1)}k` : `${freq}`;
-                      return (
-                        <RackGraphicFader
-                          key={`${bank}-${freq}`}
-                          freqLabel={label}
-                          value={m.eq31Gains[idx] ?? 0}
-                          onChange={(v) => {
-                            const next = [...m.eq31Gains];
-                            next[idx] = v;
-                            onUpdateMaster({ eq31Gains: next, eq31Enabled: true });
-                          }}
-                        />
-                      );
-                    })}
+            {(['A', 'B'] as const).map((bank) => {
+              const gainsB = m.eq31GainsB && m.eq31GainsB.length === 31 ? m.eq31GainsB : Array(31).fill(0);
+              const activeArr = bank === 'A' ? m.eq31Gains : (m.eq31Linked ? m.eq31Gains : gainsB);
+              return (
+                <div key={bank} className="flex items-center gap-2 border border-black/15 rounded-[2px] px-2 py-1.5 bg-white/15">
+                  <div className="w-6 shrink-0 text-center">
+                    <div className="text-xs font-black text-zinc-900 leading-none">{bank}</div>
+                    <div className="text-[7px] font-mono font-bold text-zinc-600">{bank === 'A' ? 'L' : 'R'}</div>
+                  </div>
+                  <div className="flex-1 overflow-x-auto">
+                    <div className="flex items-end gap-[2px] min-w-[710px]">
+                      {EQ31_FREQUENCIES.map((freq, idx) => {
+                        const label = freq >= 1000 ? `${(freq / 1000).toFixed(freq >= 10000 ? 0 : 1)}k` : `${freq}`;
+                        return (
+                          <RackGraphicFader
+                            key={`${bank}-${freq}`}
+                            freqLabel={label}
+                            value={activeArr[idx] ?? 0}
+                            onChange={(v) => {
+                              if (m.eq31Linked) {
+                                const next = [...m.eq31Gains];
+                                next[idx] = v;
+                                onUpdateMaster({ eq31Gains: next, eq31GainsB: [...next], eq31Enabled: true });
+                              } else if (bank === 'A') {
+                                const nextA = [...m.eq31Gains];
+                                nextA[idx] = v;
+                                onUpdateMaster({ eq31Gains: nextA, eq31Enabled: true });
+                              } else {
+                                const nextB = [...gainsB];
+                                nextB[idx] = v;
+                                onUpdateMaster({ eq31GainsB: nextB, eq31Enabled: true });
+                              }
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="w-[74px] shrink-0 pl-2 border-l border-black/20 flex flex-col items-center gap-1">
+                    <HardwareKnob
+                      label={bank === 'A' ? 'Out A (L)' : 'Out B (R)'}
+                      value={bank === 'A' ? (m.eq31LevelA ?? 0) : (m.eq31Linked ? (m.eq31LevelA ?? 0) : (m.eq31LevelB ?? 0))}
+                      min={-12}
+                      max={12}
+                      step={0.5}
+                      defaultValue={0}
+                      capColor="blue"
+                      size={30}
+                      lightPanel
+                      unit="dB"
+                      onChange={(v) => {
+                        if (m.eq31Linked) {
+                          onUpdateMaster({ eq31LevelA: v, eq31LevelB: v, eq31Enabled: true });
+                        } else if (bank === 'A') {
+                          onUpdateMaster({ eq31LevelA: v, eq31Enabled: true });
+                        } else {
+                          onUpdateMaster({ eq31LevelB: v, eq31Enabled: true });
+                        }
+                      }}
+                    />
                   </div>
                 </div>
-                <div className="w-[74px] shrink-0 pl-2 border-l border-black/20 flex flex-col items-center gap-1">
-                  <HardwareKnob
-                    label="Level"
-                    value={bank === 'A' ? m.lowGainDb : m.highGainDb}
-                    min={-12}
-                    max={12}
-                    step={0.5}
-                    defaultValue={0}
-                    capColor="blue"
-                    size={30}
-                    lightPanel
-                    unit="dB"
-                    onChange={(v) =>
-                      bank === 'A' ? onUpdateMaster({ lowGainDb: v }) : onUpdateMaster({ highGainDb: v })
-                    }
-                  />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </RackChassis>
       </div>

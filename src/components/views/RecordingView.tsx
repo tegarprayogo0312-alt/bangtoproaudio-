@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Mic, Square, Play, Plus, Headphones, AlertCircle, Trash2 } from 'lucide-react';
+import { Mic, Square, Play, Plus, Headphones, AlertCircle, Trash2, RefreshCw } from 'lucide-react';
 import type { DawProject, RecordingTake } from '../../types/daw';
 import { audioEngine } from '../../audio/engine';
 import { PeakMeterBar, RotaryKnob } from '../StudioControls';
@@ -25,6 +25,23 @@ export const RecordingView: React.FC<RecordingViewProps> = ({
   const [targetTrackId, setTargetTrackId] = useState(project.tracks[0]?.id || '');
   const [takes, setTakes] = useState<RecordingTake[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('default');
+  const [rawStudioMode, setRawStudioMode] = useState<boolean>(true);
+
+  const scanInputs = async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      setInputDevices(list.filter((d) => d.kind === 'audioinput'));
+    } catch {
+      // ignore permission errors before arming
+    }
+  };
+
+  useEffect(() => {
+    void scanInputs();
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -47,8 +64,9 @@ export const RecordingView: React.FC<RecordingViewProps> = ({
       return;
     }
     try {
-      await audioEngine.startMicInput(monitorOn, inputGainDb);
+      await audioEngine.startMicInput(monitorOn, inputGainDb, selectedDeviceId, rawStudioMode);
       setMicActive(true);
+      void scanInputs();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to access microphone. Check browser permissions.');
     }
@@ -69,8 +87,9 @@ export const RecordingView: React.FC<RecordingViewProps> = ({
     setErrorMsg(null);
     if (!micActive) {
       try {
-        await audioEngine.startMicInput(monitorOn, inputGainDb);
+        await audioEngine.startMicInput(monitorOn, inputGainDb, selectedDeviceId, rawStudioMode);
         setMicActive(true);
+        void scanInputs();
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Microphone permission required for recording.');
         return;
@@ -159,9 +178,33 @@ export const RecordingView: React.FC<RecordingViewProps> = ({
 
       {/* Recording Control Deck */}
       <section className="studio-panel rounded-xl p-6 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           <div>
-            <label className="text-[11px] text-zinc-400 block mb-1.5">Destination Arranger Track</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] text-zinc-400">Input Soundcard / Mic / Stereo Mix</label>
+              <button
+                type="button"
+                onClick={scanInputs}
+                className="text-[10px] text-[#C8A96A] hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-2.5 h-2.5" /> Refresh
+              </button>
+            </div>
+            <select
+              value={selectedDeviceId}
+              onChange={(e) => setSelectedDeviceId(e.target.value)}
+              className="w-full h-9 px-3 text-xs rounded-md bg-[#17171F] border border-white/10 text-white"
+            >
+              <option value="default">Default System Microphone / Line</option>
+              {inputDevices.map((d, i) => (
+                <option key={d.deviceId || `in-${i}`} value={d.deviceId}>
+                  {d.label || `Audio Input ${i + 1}`}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-[11px] text-zinc-400 block mb-1">Destination Arranger Track</label>
             <select
               value={targetTrackId}
               onChange={(e) => setTargetTrackId(e.target.value)}
@@ -172,6 +215,15 @@ export const RecordingView: React.FC<RecordingViewProps> = ({
               ))}
             </select>
           </div>
+          <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={rawStudioMode}
+              onChange={(e) => setRawStudioMode(e.target.checked)}
+              className="accent-[#C8A96A]"
+            />
+            Raw Studio Clarity (Matikan Noise-Gate/AGC browser)
+          </label>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"

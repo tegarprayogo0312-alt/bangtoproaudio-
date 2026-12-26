@@ -30,7 +30,7 @@ const INITIAL_DECK_A: DJDeckState = {
 
 const INITIAL_DECK_B: DJDeckState = {
   label: 'Deck B',
-  trackName: 'Club Ketipung Mix (132 BPM)',
+  trackName: 'Club Electric Guitar Groove (132 BPM)',
   bpm: 132,
   baseBpm: 132,
   playing: false,
@@ -63,7 +63,7 @@ export const DjWorkstationView: React.FC = () => {
   useEffect(() => {
     if (!loadedRef.current) {
       loadedRef.current = true;
-      const dA = audioEngine.loadDJDeckSample('A', 'ketipung_dut');
+      const dA = audioEngine.loadDJDeckSample('A', 'guitar_clean');
       const dB = audioEngine.loadDJDeckSample('B', 'synth_c4');
       setPeaksA(audioEngine.getDJDeckPeaks('A'));
       setPeaksB(audioEngine.getDJDeckPeaks('B'));
@@ -274,7 +274,7 @@ export const DjWorkstationView: React.FC = () => {
         <div className="flex items-center gap-2 pt-2 border-t border-white/[0.06]">
           <span className="text-[10px] text-zinc-400 shrink-0">Loop Kit:</span>
           <select
-            defaultValue={which === 'A' ? 'ketipung_dut' : 'synth_c4'}
+            defaultValue={which === 'A' ? 'guitar_clean' : 'synth_c4'}
             onChange={(e) => {
               const sid = e.target.value as SampleId;
               const dur = audioEngine.loadDJDeckSample(which, sid);

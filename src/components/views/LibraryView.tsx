@@ -11,7 +11,7 @@ interface LibraryViewProps {
   onUpdateProject: (updater: (prev: DawProject) => DawProject, pushUndo?: boolean) => void;
 }
 
-const CATEGORIES = ['All', 'Nusantara', 'Drums', 'Keys', 'Bass', 'Synth', 'Strings', 'Vocal & FX'] as const;
+const CATEGORIES = ['All', 'Guitar', 'Drums', 'Keys', 'Bass', 'Synth', 'Strings', 'Vocal & FX'] as const;
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
   project,
@@ -20,7 +20,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('All');
-  const [favorites, setFavorites] = useState<string[]>(['ketipung_dut', 'ketipung_tak', 'kick', 'rebana']);
+  const [favorites, setFavorites] = useState<string[]>(['guitar_clean', 'guitar_acoustic', 'kick', 'bass_slap']);
   const [customSamples, setCustomSamples] = useState<{ key: string; name: string; durationSec: number }[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -87,7 +87,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search kendang, ketipung, kick..."
+            placeholder="Search guitar, bass, snare, kick..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-9 w-64 pl-9 pr-3 text-xs rounded-md bg-[#14141B] border border-white/10 text-white focus:outline-none focus:border-[#C8A96A]"

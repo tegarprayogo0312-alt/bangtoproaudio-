@@ -23,11 +23,13 @@ export type SampleId =
   | 'hihat_o'
   | 'tom'
   | 'crash'
-  | 'kendang_slap'
-  | 'kendang_bass'
-  | 'ketipung_tak'
-  | 'ketipung_dut'
-  | 'rebana'
+  | 'ride'
+  | 'clap'
+  | 'guitar_clean'
+  | 'guitar_acoustic'
+  | 'guitar_lead'
+  | 'guitar_power'
+  | 'bass_slap'
   | 'piano_c3'
   | 'epiano_c4'
   | 'organ_c4'
@@ -41,6 +43,10 @@ export type SampleId =
 export type InstrumentType =
   | 'acoustic_piano'
   | 'electric_piano'
+  | 'electric_guitar'
+  | 'acoustic_guitar'
+  | 'overdrive_guitar'
+  | 'slap_bass'
   | 'organ'
   | 'synth_lead'
   | 'sub_bass'
@@ -95,6 +101,16 @@ export interface ChannelDSP {
   recordArm: boolean;
   eqBypass: boolean;
   vcaGroup: number; // 0 = none, 1-4
+  compMakeupDb?: number; // -12 to +12 dB independent compressor makeup
+  vocalFxEnabled?: boolean;
+  vocalGateThreshold?: number; // -70 to 0 dB
+  vocalDeEsser?: number; // 0 to 1 (6.5 kHz sibilance control)
+  vocalExciter?: number; // 0 to 1 (10.5 kHz studio vocal air)
+  vocalDoubler?: number; // 0 to 1 (stereo ADT vocal thickener)
+  vocalWarmth?: number; // 0 to 1 (warm 200Hz chest body)
+  vocalPitchCents?: number; // -100 to +100 cents micro-detune/pitch color
+  vocalEchoMix?: number; // 0 to 1 dedicated vocal echo blend
+  vocalReverbMix?: number; // 0 to 1 dedicated vocal space blend
 }
 
 export interface AudioClip {
@@ -137,7 +153,11 @@ export interface MasterDSP {
   midGainDb: number;
   highGainDb: number;
   eq31Enabled: boolean;
-  eq31Gains: number[]; // 31 bands, -12 to +12 dB
+  eq31Gains: number[]; // 31 bands Channel A (Left), -12 to +12 dB
+  eq31GainsB?: number[]; // 31 bands Channel B (Right), independent from A
+  eq31Linked?: boolean; // false by default so A & B faders stay completely independent
+  eq31LevelA?: number; // -12 to +12 dB independent EQ Channel A trim
+  eq31LevelB?: number; // -12 to +12 dB independent EQ Channel B trim
   compEnabled: boolean;
   compThresholdDb: number;
   compRatio: number;
@@ -182,6 +202,47 @@ export interface LiveSoundDSP {
   outputEqLow: number;
   outputEqMid: number;
   outputEqHigh: number;
+  ampPowerOn?: boolean;
+  ampLimiterOn?: boolean;
+  ampSubGainDb?: number;
+  ampLowGainDb?: number;
+  ampMidGainDb?: number;
+  ampHighGainDb?: number;
+  ampSubMute?: boolean;
+  ampLowMute?: boolean;
+  ampMidMute?: boolean;
+  ampHighMute?: boolean;
+  ampSubBridge?: boolean;
+  // Extended Pro DLMS DSP 408 Controls
+  dlmsUnitPower?: boolean;
+  dlmsPanelLocked?: boolean;
+  dlmsFilterSlope?: 'LR-24' | 'BW-24' | 'LR-12' | 'BES-18';
+  dlmsPeqEnabled?: boolean;
+  dlmsPeqBands?: { freq: number; gain: number; q: number }[];
+  dlmsOut5GainDb?: number;
+  dlmsOut6GainDb?: number;
+  dlmsOut5Mute?: boolean;
+  dlmsOut6Mute?: boolean;
+  dlmsOut5DelayMs?: number;
+  dlmsOut6DelayMs?: number;
+  dlmsMatrix?: boolean[][]; // [input 0..3][output 0..5]
+  dlmsLimiterAttackMs?: number;
+  dlmsLimiterReleaseMs?: number;
+  dlmsLimiterRatio?: number;
+  dlmsPhaseDeg?: number;
+  // Tube Studio & FOH Preamp + Speaker Cabinet Rig
+  preampPowerOn?: boolean;
+  preampGainDb?: number; // -12 to +18 dB trim
+  preampTubeDrive?: number; // 0 to 1
+  preampPhantom48v?: boolean;
+  preampPad20db?: boolean;
+  preampHpf80?: boolean;
+  preampPhaseInvert?: boolean;
+  speakerCabModel?: 'line_array_18' | 'studio_monitor_8' | 'stage_wedge_15' | 'guitar_4x12';
+  speakerCabLevelDb?: number; // -24 to +6 dB
+  speakerSubActive?: boolean;
+  speakerTopActive?: boolean;
+  speakerMonitorActive?: boolean;
 }
 
 export interface StepTrackRow {
@@ -329,4 +390,5 @@ export interface StudioSettings {
   defaultBitDepth: '16-bit' | '24-bit' | '32-bit float';
   operatorName: string;
   showTooltips: boolean;
+  clarityMode?: 'studio' | 'flat' | 'vocal' | 'live';
 }

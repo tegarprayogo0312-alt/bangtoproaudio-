@@ -25,6 +25,7 @@ import {
   X,
   Search,
   Cable,
+  Globe,
 } from 'lucide-react';
 import type {
   DawProject,
@@ -53,6 +54,7 @@ import { LibraryView } from './components/views/LibraryView';
 import { MediaSuiteView } from './components/views/MediaSuiteView';
 import { AiAssistantView } from './components/views/AiAssistantView';
 import { SettingsView } from './components/views/SettingsView';
+import { WebsitePortalView } from './components/views/WebsitePortalView';
 
 const STORAGE_CURRENT_KEY = 'bpa_daw_current_session_v1';
 const STORAGE_RECENT_KEY = 'bpa_daw_recent_sessions_v1';
@@ -71,6 +73,7 @@ const DEFAULT_SETTINGS: StudioSettings = {
   defaultBitDepth: '24-bit',
   operatorName: 'Studio Engineer',
   showTooltips: true,
+  clarityMode: 'studio',
 };
 
 const EMPTY_MASTER_METERS: MeterLevels = {
@@ -114,7 +117,8 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ReactNode }[] = [
 ];
 
 export default function App() {
-  const [showSplash, setShowSplash] = useState(true);
+  const [appMode, setAppMode] = useState<'website' | 'daw'>('website');
+  const [showSplash, setShowSplash] = useState(false);
   const [activeView, setActiveView] = useState<ViewId>('arranger');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -197,7 +201,8 @@ export default function App() {
   useEffect(() => {
     audioEngine.syncProjectGraph(project);
     audioEngine.setMetronome(settings.metronomeEnabled, settings.metronomeVolume);
-  }, [project, settings.metronomeEnabled, settings.metronomeVolume]);
+    audioEngine.setClarityMode(settings.clarityMode || 'studio');
+  }, [project, settings.metronomeEnabled, settings.metronomeVolume, settings.clarityMode]);
 
   // Autosave to localStorage
   useEffect(() => {
@@ -503,7 +508,19 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#09090B] text-[#E8E8ED] overflow-hidden" onClick={closeMenus}>
-      {showSplash && <SplashScreen onDismiss={() => setShowSplash(false)} />}
+      {appMode === 'website' && (
+        <div className="fixed inset-0 z-50 bg-[#09090B] overflow-y-auto">
+          <WebsitePortalView
+            onLaunchDaw={(targetView) => {
+              if (targetView) setActiveView(targetView);
+              setAppMode('daw');
+            }}
+            isAudioPlaying={isPlaying}
+            onToggleAudioPreview={togglePlay}
+          />
+        </div>
+      )}
+      {showSplash && appMode === 'daw' && <SplashScreen onDismiss={() => setShowSplash(false)} />}
       <input ref={importInputRef} type="file" accept=".json" onChange={handleImportProjectJson} className="hidden" />
 
       {/* Classic Desktop DAW Menu Bar */}
@@ -585,6 +602,17 @@ export default function App() {
           ))}
         </div>
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAppMode('website');
+            }}
+            className="flex items-center gap-1.5 h-5 px-2 rounded bg-[#181612] border border-[#C8A96A]/40 text-[10px] text-[#E6CFA0] hover:text-white cursor-pointer"
+          >
+            <Globe className="w-2.5 h-2.5" />
+            <span>Web Portal · Download & QR</span>
+          </button>
           <button
             type="button"
             onClick={(e) => {
@@ -756,9 +784,22 @@ export default function App() {
             })}
           </nav>
 
-          <div className="mt-4 pt-3 border-t border-white/[0.06] px-2 text-[10px] text-zinc-500 leading-snug">
-            <div className="font-semibold text-zinc-300">BANGTO PRO AUDIO</div>
-            <div className="mt-0.5">Signature Edition v2.4</div>
+          <div className="mt-4 pt-3 border-t border-white/[0.06] px-2 space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAppMode('website');
+                setMobileNavOpen(false);
+              }}
+              className="w-full px-2.5 py-2 rounded-md bg-[#181612] border border-[#C8A96A]/35 text-[#E6CFA0] hover:text-white text-[11px] font-medium flex items-center gap-2 cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span>Web Portal & QR</span>
+            </button>
+            <div className="text-[10px] text-zinc-500 leading-snug">
+              <div className="font-semibold text-zinc-300">BANGTO PRO AUDIO</div>
+              <div className="mt-0.5">Signature Edition v2.4</div>
+            </div>
           </div>
         </aside>
 

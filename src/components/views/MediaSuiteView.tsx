@@ -1,8 +1,8 @@
-import React, { useRef, useState } from 'react';
-import { Film, Mic, Globe, Play, Upload, Radio, Search, ExternalLink, Loader2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Film, Mic, Globe, Play, Upload, Radio, Search, ExternalLink, Loader2, Cable, Volume2, VolumeX, RotateCcw, RefreshCw, Circle, Square } from 'lucide-react';
 import type { DawProject, MeterLevels } from '../../types/daw';
 import { audioEngine } from '../../audio/engine';
-import { RotaryKnob } from '../StudioControls';
+import { PeakMeterBar, RotaryKnob } from '../StudioControls';
 
 interface YouTubeSearchItem {
   videoId: string;
@@ -54,12 +54,136 @@ export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
   const [ytEmbedId, setYtEmbedId] = useState<string | null>(null);
   const [ytEmbedTitle, setYtEmbedTitle] = useState<string | null>(null);
 
+  // Live YouTube / Soundcard / Streaming Broadcast Capture -> EQ & DSP Rack
+  const [captureMode, setCaptureMode] = useState<'tab' | 'device'>('tab');
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedInputId, setSelectedInputId] = useState<string>('default');
+  const [extActive, setExtActive] = useState(false);
+  const [extLabel, setExtLabel] = useState('');
+  const [extError, setExtError] = useState<string | null>(null);
+  const [policyBlocked, setPolicyBlocked] = useState(false);
+  const [extLevel, setExtLevel] = useState(0);
+  const [extGainDb, setExtGainDb] = useState(0);
+  const [extLowDb, setExtLowDb] = useState(0);
+  const [extMidDb, setExtMidDb] = useState(0);
+  const [extHighDb, setExtHighDb] = useState(0);
+  const [extComp, setExtComp] = useState(true);
+  const [extReverb, setExtReverb] = useState(0);
+  const [extDucking, setExtDucking] = useState(false);
+  const [extMonitor, setExtMonitor] = useState(true);
+  const [broadcastRec, setBroadcastRec] = useState(false);
+  const [broadcastNote, setBroadcastNote] = useState<string | null>(null);
+
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const desktopBridge = (typeof window !== 'undefined'
     ? (window as unknown as { bpaDesktop?: BpaDesktopBridge }).bpaDesktop
     : undefined);
+
+  const isInsideIframe = typeof window !== 'undefined' && window.self !== window.top && !desktopBridge?.isElectron;
+
+  const scanInputDevices = async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      setInputDevices(list.filter((d) => d.kind === 'audioinput'));
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void scanInputDevices();
+    const id = window.setInterval(() => {
+      const alive = audioEngine.isSystemAudioActive();
+      setExtActive(alive);
+      setExtLevel(alive ? audioEngine.getExternalAudioLevel() : 0);
+    }, 60);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    audioEngine.updateExternalAudioDsp({
+      gainDb: extGainDb,
+      lowDb: extLowDb,
+      midDb: extMidDb,
+      highDb: extHighDb,
+      compEnabled: extComp,
+      reverbSend: extReverb,
+      ducking: extDucking,
+      monitor: extMonitor,
+    });
+  }, [extGainDb, extLowDb, extMidDb, extHighDb, extComp, extReverb, extDucking, extMonitor]);
+
+  const toggleSystemAudio = async (forcedMode?: 'tab' | 'device') => {
+    const modeToUse = forcedMode || captureMode;
+    setExtError(null);
+    setPolicyBlocked(false);
+
+    if (extActive && !forcedMode) {
+      audioEngine.stopSystemAudioCapture();
+      setExtActive(false);
+      setExtLabel('');
+      return;
+    }
+
+    const commonOpts = {
+      gainDb: extGainDb,
+      lowDb: extLowDb,
+      midDb: extMidDb,
+      highDb: extHighDb,
+      compEnabled: extComp,
+      reverbSend: extReverb,
+      ducking: extDucking,
+      monitor: modeToUse === 'tab' && desktopBridge?.isElectron ? false : extMonitor,
+    };
+
+    if (modeToUse === 'device') {
+      const res = await audioEngine.startExternalInputCapture(selectedInputId, commonOpts);
+      if (res.ok) {
+        setExtActive(true);
+        setExtLabel(res.label);
+        void scanInputDevices();
+      } else {
+        setExtError(res.error || 'Gagal membuka input soundcard / Stereo Mix / VB-Cable.');
+      }
+      return;
+    }
+
+    const res = await audioEngine.startSystemAudioCapture(commonOpts);
+    if (res.ok) {
+      if (desktopBridge?.isElectron) setExtMonitor(false);
+      setExtActive(true);
+      setExtLabel(res.label);
+    } else {
+      setPolicyBlocked(Boolean(res.policyBlocked));
+      setExtError(res.error || 'Gagal menangkap audio YouTube / sistem.');
+    }
+  };
+
+  const toggleBroadcastRecording = async () => {
+    setBroadcastNote(null);
+    if (!broadcastRec) {
+      const started = audioEngine.startLiveBroadcastRecording();
+      if (started) {
+        setBroadcastRec(true);
+        setBroadcastNote('Sedang merekam Master Live Broadcast (Audio + EQ + DSP)...');
+      }
+      return;
+    }
+    setBroadcastRec(false);
+    const blob = await audioEngine.stopLiveBroadcastRecording();
+    if (blob && blob.size > 0) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bpa-live-broadcast-${Date.now()}.webm`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBroadcastNote(`Rekaman Live Broadcast tersimpan (${(blob.size / (1024 * 1024)).toFixed(2)} MB).`);
+    }
+  };
 
   const handleVideoImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -299,39 +423,305 @@ export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
         </div>
       )}
 
-      {/* YOUTUBE DIRECT SEARCH & PLAYER (NO COPY-PASTE LINK!) */}
+      {/* YOUTUBE PC CAPTURE & LIVE STREAMING BROADCAST */}
       {tab === 'external' && (
         <div className="studio-panel rounded-lg p-5 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <Radio className="w-4 h-4 text-[#C8A96A] mt-0.5 shrink-0" />
-              <div>
-                <h3 className="text-sm font-semibold text-white">Cari & Putar YouTube Langsung (Tanpa Salin Link)</h3>
-                <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                  Ketik judul lagu atau klik kategori cepat di bawah untuk langsung memutar lewat pemutar YouTube resmi (tidak mengunduh/membongkar DRM).
-                  Untuk masuk ke Mixer/DSP Rack di Windows, aktifkan <strong>Stereo Mix</strong> atau <em>VB-Cable</em> di menu <strong>Recording</strong>.
-                </p>
+          {/* Primary Workflow: Dedicated YouTube PC Capture + Live Streaming Broadcast */}
+          <div className="rounded-lg bg-[#0E0E15] border border-[#C8A96A]/45 p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Radio className="w-4 h-4 text-[#C8A96A] mt-0.5 shrink-0" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">Capture Audio YouTube &amp; Live Streaming Broadcast</h3>
+                  <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                    Masuk langsung ke <strong>EQ, Broadcast Compressor, Reverb, Ducking MC, EQ 31-Band &amp; DSP Rack</strong> — tetap hidup terus saat pindah menu lain.
+                  </p>
+                </div>
+              </div>
+
+              {/* Mode Switcher: Tab PC vs Soundcard/Streaming */}
+              <div className="flex items-center bg-[#15151E] border border-white/10 rounded-md p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => { setCaptureMode('tab'); setExtError(null); setPolicyBlocked(false); }}
+                  className={`h-7 px-3 text-[11px] font-semibold rounded cursor-pointer ${
+                    captureMode === 'tab' ? 'bg-[#C8A96A] text-black' : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  Capture Tab / PC
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setCaptureMode('device'); setExtError(null); setPolicyBlocked(false); }}
+                  className={`h-7 px-3 text-[11px] font-semibold rounded cursor-pointer ${
+                    captureMode === 'device' ? 'bg-[#C8A96A] text-black' : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  Soundcard / Live Streaming
+                </button>
               </div>
             </div>
 
-            {desktopBridge?.openYouTubeWindow ? (
-              <button
-                type="button"
-                onClick={() => openFullYouTube()}
-                className="h-9 px-3.5 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-500 text-white flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <ExternalLink className="w-3.5 h-3.5" /> Buka Jendela YouTube
-              </button>
+            {captureMode === 'tab' ? (
+              <>
+                {/* Clean 2-Step PC Capture Actions */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {desktopBridge?.openYouTubeWindow ? (
+                    <button
+                      type="button"
+                      onClick={() => openFullYouTube()}
+                      className="h-11 px-4 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <ExternalLink className="w-4 h-4" /> 1. Buka YouTube PC
+                    </button>
+                  ) : (
+                    <a
+                      href={externalYtHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-11 px-4 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-2"
+                    >
+                      <ExternalLink className="w-4 h-4" /> 1. Buka YouTube di Tab Baru
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => toggleSystemAudio()}
+                    className={`h-11 px-4 rounded-md text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                      extActive
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                        : 'accent-btn'
+                    }`}
+                  >
+                    <Cable className="w-4 h-4" />
+                    {extActive ? '2. Putus Capture Audio' : '2. Capture Audio YouTube'}
+                  </button>
+                </div>
+
+                {isInsideIframe && !extActive && (
+                  <div className="p-3 rounded-md bg-sky-500/10 border border-sky-500/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-200">
+                    <span>
+                      Anda sedang di pratinjau iframe. Untuk <strong>Capture Tab/Layar</strong>, buka di tab browser penuh atau pakai mode <strong>Soundcard / Live Streaming</strong>.
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={typeof window !== 'undefined' ? window.location.href : '/'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-7 px-3 rounded bg-sky-500 hover:bg-sky-400 text-black font-bold flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" /> Buka di Tab Penuh
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => { setCaptureMode('device'); setExtError(null); setPolicyBlocked(false); }}
+                        className="h-7 px-3 rounded bg-[#1B1B26] hover:bg-[#262635] border border-white/15 text-white font-semibold cursor-pointer"
+                      >
+                        Pakai Mode Soundcard
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="text-[11px] text-zinc-400 bg-[#09090E] border border-white/[0.06] rounded-md px-3 py-2 leading-relaxed">
+                  {desktopBridge?.isElectron
+                    ? 'Mode Windows (.exe): Klik (1) lalu putar lagu di jendela YouTube, kemudian klik (2). Audio sistem langsung tertangkap tanpa Stereo Mix.'
+                    : 'Mode Chrome / Edge Tab Penuh: Klik (1) lalu putar YouTube, kemudian klik (2) → pilih tab YouTube → centang "Bagikan audio tab".'}
+                </div>
+              </>
             ) : (
-              <a
-                href={externalYtHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-9 px-3.5 text-xs font-semibold rounded-md bg-rose-600 hover:bg-rose-500 text-white flex items-center gap-1.5 shrink-0"
-              >
-                <ExternalLink className="w-3.5 h-3.5" /> Buka YouTube
-              </a>
+              /* Mode B: Universal Soundcard / USB Mixer / OBS / Stereo Mix / VB-Cable for Live Streaming */
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="flex-1 min-w-[230px] space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-zinc-300 font-medium">Pilih Input Soundcard / Mixer USB / Stereo Mix / VB-Cable</span>
+                      <button
+                        type="button"
+                        onClick={scanInputDevices}
+                        className="text-[#C8A96A] hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Refresh Perangkat
+                      </button>
+                    </div>
+                    <select
+                      value={selectedInputId}
+                      onChange={(e) => setSelectedInputId(e.target.value)}
+                      className="w-full h-10 px-3 text-xs rounded-md bg-[#14141C] border border-white/15 text-white focus:outline-none focus:border-[#C8A96A]"
+                    >
+                      <option value="default">Default System Soundcard / Mic / Line-In</option>
+                      {inputDevices.map((d, i) => (
+                        <option key={d.deviceId || `ext-in-${i}`} value={d.deviceId}>
+                          {d.label || `Audio Input ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleSystemAudio('device')}
+                    className={`h-10 px-5 rounded-md text-xs font-bold flex items-center gap-2 cursor-pointer shrink-0 ${
+                      extActive ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'accent-btn'
+                    }`}
+                  >
+                    <Cable className="w-4 h-4" />
+                    {extActive ? 'Putus Input Live' : 'Hubungkan Input Live'}
+                  </button>
+                </div>
+                <div className="text-[11px] text-zinc-400 bg-[#09090E] border border-white/[0.06] rounded-md px-3 py-2 leading-relaxed">
+                  Cocok untuk <strong>Live Streaming TikTok / YouTube / OBS / Mixer USB / Soundcard V8 / Focusrite / Behringer / Stereo Mix</strong> — berjalan mulus di semua browser &amp; Windows .exe tanpa terblokir iframe!
+                </div>
+              </div>
             )}
+
+            {extError && (
+              <div className="p-3 rounded bg-amber-500/12 border border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200">
+                <span>{extError}</span>
+                {policyBlocked && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={typeof window !== 'undefined' ? window.location.href : '/'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-7 px-3 rounded bg-amber-400 text-black font-bold flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3 h-3" /> Buka Tab Penuh
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => { setCaptureMode('device'); setExtError(null); setPolicyBlocked(false); }}
+                      className="h-7 px-3 rounded bg-[#1B1B26] border border-white/15 text-white font-semibold cursor-pointer"
+                    >
+                      Mode Soundcard
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Live Broadcast Console Strip (Always controllable + Live VU Meter when active) */}
+            <div className="pt-3 border-t border-white/[0.08] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <PeakMeterBar peak={extLevel} height={60} width={12} />
+                  <div className="text-[11px]">
+                    <div className={`font-semibold flex items-center gap-1.5 ${extActive ? 'text-emerald-400' : 'text-zinc-400'}`}>
+                      <span className={`w-2 h-2 rounded-full ${extActive ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-600'}`} />
+                      {extActive ? `LIVE: ${extLabel || 'Audio Capture'}` : 'Broadcast Strip Standby'}
+                    </div>
+                    <div className="font-mono text-zinc-400 mt-0.5">
+                      Level: {extLevel > 0.001 ? `${(20 * Math.log10(extLevel)).toFixed(1)} dB` : '-inf'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3.5">
+                  <RotaryKnob label="Gain" value={extGainDb} min={-18} max={12} defaultValue={0} bipolar unit="dB" size={44} onChange={setExtGainDb} />
+                  <RotaryKnob label="Bass" value={extLowDb} min={-12} max={12} defaultValue={0} bipolar unit="dB" size={44} accent="#388BFF" onChange={setExtLowDb} />
+                  <RotaryKnob label="Mid" value={extMidDb} min={-12} max={12} defaultValue={0} bipolar unit="dB" size={44} onChange={setExtMidDb} />
+                  <RotaryKnob label="Treble" value={extHighDb} min={-12} max={12} defaultValue={0} bipolar unit="dB" size={44} accent="#E59A34" onChange={setExtHighDb} />
+                  <RotaryKnob label="Reverb" value={extReverb} min={0} max={1} step={0.02} defaultValue={0} size={44} accent="#A855F7" formatValue={(v) => `${Math.round(v * 100)}%`} onChange={setExtReverb} />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setExtComp((c) => !c)}
+                    className={`h-8 px-2.5 text-[11px] font-semibold rounded border cursor-pointer ${
+                      extComp ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300' : 'bg-[#181822] border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    Comp: {extComp ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExtDucking((d) => !d)}
+                    title="Turunkan musik -10 dB saat MC / host berbicara di live streaming"
+                    className={`h-8 px-2.5 text-[11px] font-semibold rounded border cursor-pointer ${
+                      extDucking ? 'bg-amber-500 text-black border-amber-300' : 'bg-[#181822] border-white/10 text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    Duck -10dB
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExtMonitor((m) => !m)}
+                    className={`h-8 px-2.5 text-[11px] font-semibold rounded border flex items-center gap-1 cursor-pointer ${
+                      extMonitor
+                        ? 'bg-[#388BFF]/20 border-[#388BFF]/55 text-[#8EC0FF]'
+                        : 'bg-[#181822] border-white/10 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {extMonitor ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                    Mon
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleBroadcastRecording}
+                    className={`h-8 px-3 text-[11px] font-bold rounded border flex items-center gap-1.5 cursor-pointer ${
+                      broadcastRec
+                        ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
+                        : 'bg-[#1B1214] border-rose-500/45 text-rose-300 hover:text-white'
+                    }`}
+                  >
+                    {broadcastRec ? <Square className="w-3 h-3 fill-current" /> : <Circle className="w-3 h-3 fill-current" />}
+                    {broadcastRec ? 'Stop Rec Live' : 'Rekam Siaran'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExtGainDb(0);
+                      setExtLowDb(0);
+                      setExtMidDb(0);
+                      setExtHighDb(0);
+                      setExtReverb(0);
+                      setExtDucking(false);
+                    }}
+                    title="Reset Broadcast Strip"
+                    className="h-8 w-8 flex items-center justify-center rounded bg-[#181822] border border-white/10 text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {broadcastNote && (
+                <div className="text-[11px] text-emerald-400 font-medium">{broadcastNote}</div>
+              )}
+
+              {/* 1-Click EQ Tone Presets for Live Streaming & YouTube */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-mono uppercase text-zinc-500 mr-1">Preset Siaran / EQ:</span>
+                {[
+                  { name: 'Flat', g: 0, l: 0, m: 0, h: 0, rv: 0 },
+                  { name: 'Live Streaming Jernih', g: 1, l: 1.5, m: 2.5, h: 3, rv: 0.08 },
+                  { name: 'Dangdut Sub Bass', g: 0, l: 5.5, m: -1, h: 2.5, rv: 0.14 },
+                  { name: 'Karaoke Hall', g: 0.5, l: 2, m: 1.5, h: 3, rv: 0.34 },
+                  { name: 'Live FOH Punch', g: 1, l: 4, m: -1.5, h: 4, rv: 0.1 },
+                ].map((pr) => (
+                  <button
+                    key={pr.name}
+                    type="button"
+                    onClick={() => {
+                      setExtGainDb(pr.g);
+                      setExtLowDb(pr.l);
+                      setExtMidDb(pr.m);
+                      setExtHighDb(pr.h);
+                      setExtReverb(pr.rv);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-medium rounded bg-[#171721] hover:bg-[#C8A96A] hover:text-black border border-white/10 text-zinc-200 cursor-pointer"
+                  >
+                    {pr.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Optional In-App Quick Search */}
+          <div className="pt-2 border-t border-white/[0.06] space-y-3">
+            <div className="text-xs font-semibold text-zinc-300">Cari Lagu Cepat di Dalam Aplikasi (Opsional)</div>
           </div>
 
           {/* Direct In-App Search Bar */}
@@ -383,15 +773,28 @@ export const MediaSuiteView: React.FC<MediaSuiteViewProps> = ({
                 <span className="font-semibold text-[#E6CFA0] truncate">
                   {ytEmbedTitle || 'Sedang diputar di YouTube Player Resmi'}
                 </span>
-                {desktopBridge?.openYouTubeWindow && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {desktopBridge?.openYouTubeWindow && (
+                    <button
+                      type="button"
+                      onClick={() => openFullYouTube(`https://www.youtube.com/watch?v=${ytEmbedId}`)}
+                      className="text-[11px] text-sky-400 hover:text-sky-300 flex items-center gap-1 cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3" /> Jendela Penuh
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => openFullYouTube(`https://www.youtube.com/watch?v=${ytEmbedId}`)}
-                    className="text-[11px] text-sky-400 hover:text-sky-300 flex items-center gap-1 cursor-pointer"
+                    onClick={() => {
+                      setYtEmbedId(null);
+                      setYtEmbedTitle(null);
+                      onNowPlayingChange?.({ title: null, active: false });
+                    }}
+                    className="h-6 px-2 text-[10px] font-semibold rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/40 text-rose-200 cursor-pointer"
                   >
-                    <ExternalLink className="w-3 h-3" /> Putar di Jendela Penuh (jika embed dibatasi)
+                    Stop / Tutup
                   </button>
-                )}
+                </div>
               </div>
               <div className="aspect-video w-full max-w-3xl rounded-lg overflow-hidden border border-white/15 bg-black">
                 <iframe

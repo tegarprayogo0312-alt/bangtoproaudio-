@@ -196,7 +196,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         <div className="flex flex-wrap gap-2.5">
           <input
             type="text"
-            placeholder="Optional focus (e.g., 'Make ketipung punchier for outdoor PA' or 'Check vocal clarity')..."
+            placeholder="Optional focus (e.g., 'Make electric guitar & drums punchier for live PA' or 'Check vocal clarity')..."
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             className="flex-1 min-w-[260px] h-10 px-3.5 text-xs rounded-md bg-[#0E0E13] border border-white/10 text-white focus:outline-none focus:border-[#C8A96A]"
@@ -313,7 +313,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         <div className="flex gap-2">
           <input
             type="text"
-            placeholder="Ask about EQ frequencies, Dangdut ketipung compression, FOH crossover..."
+            placeholder="Ask about EQ frequencies, electric guitar amp tone, tube preamp, FOH crossover..."
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && sendChat()}

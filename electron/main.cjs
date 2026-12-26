@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session } = require('electron');
+const { app, BrowserWindow, ipcMain, session, desktopCapturer } = require('electron');
 const path = require('path');
 
 let mainWindow = null;
@@ -101,6 +101,7 @@ function openYouTubeCompanionWindow(targetUrl) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   });
 
@@ -129,9 +130,31 @@ function createWindow() {
 
   // Allow microphone & media permissions for live recording studio inside Electron
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    const allowed = ['media', 'audioCapture', 'midi', 'midiSysex'];
+    const allowed = ['media', 'audioCapture', 'midi', 'midiSysex', 'display-capture'];
     callback(allowed.includes(permission));
   });
+  if (typeof session.defaultSession.setPermissionCheckHandler === 'function') {
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+      const allowed = ['media', 'audioCapture', 'midi', 'midiSysex', 'display-capture'];
+      return allowed.includes(permission);
+    });
+  }
+
+  // Enable 1-click Windows loopback system/YouTube audio capture (no Stereo Mix or VB-Cable needed)
+  if (typeof session.defaultSession.setDisplayMediaRequestHandler === 'function') {
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        if (sources && sources.length > 0) {
+          callback({ video: sources[0], audio: 'loopback' });
+        } else {
+          callback({});
+        }
+      } catch {
+        callback({});
+      }
+    });
+  }
 
   // Ensure YouTube embeds receive a valid Referer header when running inside file:// Electron
   session.defaultSession.webRequest.onBeforeSendHeaders(

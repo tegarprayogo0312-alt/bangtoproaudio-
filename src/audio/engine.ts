@@ -34,7 +34,14 @@ interface ChannelNodes {
   eqMid2: BiquadFilterNode;
   eqHigh: BiquadFilterNode;
   comp: DynamicsCompressorNode;
+  compMakeup: GainNode;
+  vocalWarmth: BiquadFilterNode;
+  vocalDeEsser: BiquadFilterNode;
+  vocalExciter: BiquadFilterNode;
+  vocalDoublerDelay: DelayNode;
+  vocalDoublerWet: GainNode;
   saturator: WaveShaperNode;
+  lastSatDrive: number;
   sendReverb: GainNode;
   sendDelay: GainNode;
   sendChorus: GainNode;
@@ -77,12 +84,22 @@ export class BpaAudioEngine {
 
   // Master chain
   private masterInput: GainNode | null = null;
+  private masterHpf: BiquadFilterNode | null = null;
+  private masterDeMud: BiquadFilterNode | null = null;
+  private masterAir: BiquadFilterNode | null = null;
+  private clarityMode: 'studio' | 'flat' | 'vocal' | 'live' = 'studio';
   private masterEqLow: BiquadFilterNode | null = null;
   private masterEqMid: BiquadFilterNode | null = null;
   private masterEqHigh: BiquadFilterNode | null = null;
-  private eq31Filters: BiquadFilterNode[] = [];
+  private eq31Splitter: ChannelSplitterNode | null = null;
+  private eq31Merger: ChannelMergerNode | null = null;
+  private eq31FiltersL: BiquadFilterNode[] = [];
+  private eq31FiltersR: BiquadFilterNode[] = [];
+  private eq31TrimL: GainNode | null = null;
+  private eq31TrimR: GainNode | null = null;
   private masterComp: DynamicsCompressorNode | null = null;
   private masterSaturator: WaveShaperNode | null = null;
+  private lastMasterSatDrive = -1;
   private widthSplitter: ChannelSplitterNode | null = null;
   private widthMerger: ChannelMergerNode | null = null;
   private widthMidL: GainNode | null = null;
@@ -141,9 +158,30 @@ export class BpaAudioEngine {
   private mediaRecorder: MediaRecorder | null = null;
   private recordedChunks: Blob[] = [];
 
-  // Test tone generator
+  // Test tone & Pink Noise RTA calibration generator
   private testOsc: OscillatorNode | null = null;
   private testGain: GainNode | null = null;
+  private pinkNoiseSource: AudioBufferSourceNode | null = null;
+  private pinkNoiseGain: GainNode | null = null;
+
+  // Live External / YouTube / Soundcard / Streaming Broadcast Bus
+  private extStream: MediaStream | null = null;
+  private extSource: MediaStreamAudioSourceNode | null = null;
+  private extGain: GainNode | null = null;
+  private extEqLow: BiquadFilterNode | null = null;
+  private extEqMid: BiquadFilterNode | null = null;
+  private extEqHigh: BiquadFilterNode | null = null;
+  private extComp: DynamicsCompressorNode | null = null;
+  private extDuckGain: GainNode | null = null;
+  private extSendReverb: GainNode | null = null;
+  private extMonitorGain: GainNode | null = null;
+  private extAnalyser: AnalyserNode | null = null;
+  private extTimeData: Float32Array<ArrayBuffer> = makeFloatBuffer(512);
+
+  // Live Master Broadcast Stream Recorder
+  private masterStreamDest: MediaStreamAudioDestinationNode | null = null;
+  private liveMasterRecorder: MediaRecorder | null = null;
+  private liveMasterChunks: Blob[] = [];
 
   // Transport state
   private isPlaying = false;
@@ -159,10 +197,15 @@ export class BpaAudioEngine {
   private lastTickTime = 0;
   private currentContextLatencyMs = 0;
 
-  // Live Sound Crossover Simulation Filter Node
+  // Live Sound DLMS 4-Way & Power Amplifier Rack DSP Nodes
+  private liveSubFilter: BiquadFilterNode | null = null;
   private liveEqLow: BiquadFilterNode | null = null;
   private liveEqMid: BiquadFilterNode | null = null;
   private liveEqHigh: BiquadFilterNode | null = null;
+  private dlmsPeqFilters: BiquadFilterNode[] = [];
+  private liveSubPolGain: GainNode | null = null;
+  private liveAmpMasterGain: GainNode | null = null;
+  private liveAmpLimiter: DynamicsCompressorNode | null = null;
 
   public ensureContext(latencyHint: AudioContextLatencyCategory = 'interactive'): AudioContext {
     if (this.ctx) {
@@ -223,7 +266,26 @@ export class BpaAudioEngine {
   }
 
   private buildMasterChain(ctx: AudioContext) {
+    // -4.8 dB studio analog summing bus headroom so full mixes NEVER clip or sound "sember"
     this.masterInput = ctx.createGain();
+    this.masterInput.gain.value = 0.58;
+
+    this.masterHpf = ctx.createBiquadFilter();
+    this.masterHpf.type = 'highpass';
+    this.masterHpf.frequency.value = 28;
+    this.masterHpf.Q.value = 0.707;
+
+    this.masterDeMud = ctx.createBiquadFilter();
+    this.masterDeMud.type = 'peaking';
+    this.masterDeMud.frequency.value = 290;
+    this.masterDeMud.Q.value = 1.3;
+    this.masterDeMud.gain.value = -0.8;
+
+    this.masterAir = ctx.createBiquadFilter();
+    this.masterAir.type = 'highshelf';
+    this.masterAir.frequency.value = 11000;
+    this.masterAir.gain.value = 0.7;
+
     this.masterEqLow = ctx.createBiquadFilter();
     this.masterEqLow.type = 'lowshelf';
     this.masterEqLow.frequency.value = 100;
@@ -237,8 +299,20 @@ export class BpaAudioEngine {
     this.masterEqHigh.type = 'highshelf';
     this.masterEqHigh.frequency.value = 7500;
 
-    // 31-band Graphic EQ bank
-    this.eq31Filters = EQ31_FREQUENCIES.map((freq) => {
+    // Independent Dual-Channel (Left A & Right B) 31-Band Graphic EQ
+    this.eq31Splitter = ctx.createChannelSplitter(2);
+    this.eq31Merger = ctx.createChannelMerger(2);
+    this.eq31TrimL = ctx.createGain();
+    this.eq31TrimR = ctx.createGain();
+    this.eq31FiltersL = EQ31_FREQUENCIES.map((freq) => {
+      const f = ctx.createBiquadFilter();
+      f.type = 'peaking';
+      f.frequency.value = freq;
+      f.Q.value = 4.2;
+      f.gain.value = 0;
+      return f;
+    });
+    this.eq31FiltersR = EQ31_FREQUENCIES.map((freq) => {
       const f = ctx.createBiquadFilter();
       f.type = 'peaking';
       f.frequency.value = freq;
@@ -247,30 +321,57 @@ export class BpaAudioEngine {
       return f;
     });
 
-    // Live Sound Output Tone EQ
+    // Live Sound DLMS 4-Way + Power Amplifier Stage
+    this.liveSubFilter = ctx.createBiquadFilter();
+    this.liveSubFilter.type = 'lowshelf';
+    this.liveSubFilter.frequency.value = 85;
     this.liveEqLow = ctx.createBiquadFilter();
-    this.liveEqLow.type = 'lowshelf';
-    this.liveEqLow.frequency.value = 85;
+    this.liveEqLow.type = 'peaking';
+    this.liveEqLow.frequency.value = 250;
+    this.liveEqLow.Q.value = 0.85;
     this.liveEqMid = ctx.createBiquadFilter();
     this.liveEqMid.type = 'peaking';
-    this.liveEqMid.frequency.value = 950;
-    this.liveEqMid.Q.value = 1.0;
+    this.liveEqMid.frequency.value = 1400;
+    this.liveEqMid.Q.value = 0.85;
     this.liveEqHigh = ctx.createBiquadFilter();
     this.liveEqHigh.type = 'highshelf';
-    this.liveEqHigh.frequency.value = 6500;
+    this.liveEqHigh.frequency.value = 4800;
+
+    // 6-Band DLMS Parametric Output EQ
+    const defaultPeqFreqs = [63, 160, 400, 1200, 3800, 10500];
+    this.dlmsPeqFilters = defaultPeqFreqs.map((freq) => {
+      const f = ctx.createBiquadFilter();
+      f.type = 'peaking';
+      f.frequency.value = freq;
+      f.Q.value = 1.4;
+      f.gain.value = 0;
+      return f;
+    });
+
+    this.liveSubPolGain = ctx.createGain();
+    this.liveSubPolGain.gain.value = 1;
+    this.liveAmpMasterGain = ctx.createGain();
+    this.liveAmpMasterGain.gain.value = 1;
+    this.liveAmpLimiter = ctx.createDynamicsCompressor();
+    this.liveAmpLimiter.threshold.value = -1.5;
+    this.liveAmpLimiter.knee.value = 3;
+    this.liveAmpLimiter.ratio.value = 16;
+    this.liveAmpLimiter.attack.value = 0.002;
+    this.liveAmpLimiter.release.value = 0.14;
 
     this.masterComp = ctx.createDynamicsCompressor();
-    this.masterComp.threshold.value = -14;
-    this.masterComp.ratio.value = 2.5;
-    this.masterComp.knee.value = 12;
+    this.masterComp.threshold.value = -16;
+    this.masterComp.ratio.value = 2.0;
+    this.masterComp.knee.value = 14;
     this.masterComp.attack.value = 0.025;
-    this.masterComp.release.value = 0.2;
+    this.masterComp.release.value = 0.22;
 
     this.masterSaturator = ctx.createWaveShaper();
-    this.masterSaturator.curve = createSaturationCurve(0.12);
-    this.masterSaturator.oversample = '2x';
+    this.masterSaturator.curve = createSaturationCurve(0);
+    this.lastMasterSatDrive = 0;
+    this.masterSaturator.oversample = '4x';
 
-    // Mid/Side Stereo Width Matrix (simplified L/R crossfeed matrix)
+    // Mid/Side Stereo Width Matrix
     this.widthSplitter = ctx.createChannelSplitter(2);
     this.widthMerger = ctx.createChannelMerger(2);
     this.widthMidL = ctx.createGain();
@@ -283,11 +384,11 @@ export class BpaAudioEngine {
     this.widthSideR.gain.value = 0;
 
     this.masterLimiter = ctx.createDynamicsCompressor();
-    this.masterLimiter.threshold.value = -0.8;
-    this.masterLimiter.knee.value = 0;
-    this.masterLimiter.ratio.value = 20;
-    this.masterLimiter.attack.value = 0.002;
-    this.masterLimiter.release.value = 0.06;
+    this.masterLimiter.threshold.value = -1.0;
+    this.masterLimiter.knee.value = 3.0;
+    this.masterLimiter.ratio.value = 18;
+    this.masterLimiter.attack.value = 0.001;
+    this.masterLimiter.release.value = 0.12;
 
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = 1;
@@ -305,22 +406,50 @@ export class BpaAudioEngine {
     this.masterTimeL = makeFloatBuffer(this.analyserL.fftSize);
     this.masterTimeR = makeFloatBuffer(this.analyserR.fftSize);
 
-    // Connect chain
-    let tail: AudioNode = this.masterInput;
-    tail.connect(this.masterEqLow);
+    // Connect chain with sub-rumble HPF & studio clarity stage
+    this.masterInput.connect(this.masterHpf);
+    this.masterHpf.connect(this.masterDeMud);
+    this.masterDeMud.connect(this.masterAir);
+    this.masterAir.connect(this.masterEqLow);
     this.masterEqLow.connect(this.masterEqMid);
     this.masterEqMid.connect(this.masterEqHigh);
-    tail = this.masterEqHigh;
+    this.applyClarityMode(this.clarityMode);
 
-    for (const band of this.eq31Filters) {
-      tail.connect(band);
-      tail = band;
+    // Dual-Channel Split 31-Band Graphic EQ (Left = Channel A, Right = Channel B)
+    this.masterEqHigh.connect(this.eq31Splitter);
+    let tailL: AudioNode = this.eq31FiltersL[0];
+    this.eq31Splitter.connect(tailL, 0);
+    for (let i = 1; i < this.eq31FiltersL.length; i++) {
+      tailL.connect(this.eq31FiltersL[i]);
+      tailL = this.eq31FiltersL[i];
     }
+    tailL.connect(this.eq31TrimL);
+    this.eq31TrimL.connect(this.eq31Merger, 0, 0);
 
-    tail.connect(this.liveEqLow);
+    let tailR: AudioNode = this.eq31FiltersR[0];
+    this.eq31Splitter.connect(tailR, 1);
+    for (let i = 1; i < this.eq31FiltersR.length; i++) {
+      tailR.connect(this.eq31FiltersR[i]);
+      tailR = this.eq31FiltersR[i];
+    }
+    tailR.connect(this.eq31TrimR);
+    this.eq31TrimR.connect(this.eq31Merger, 0, 1);
+
+    // DLMS + 6-Band PEQ + Power Amp Stage
+    this.eq31Merger.connect(this.liveSubFilter);
+    this.liveSubFilter.connect(this.liveEqLow);
     this.liveEqLow.connect(this.liveEqMid);
     this.liveEqMid.connect(this.liveEqHigh);
-    this.liveEqHigh.connect(this.masterComp);
+    let dlmsTail: AudioNode = this.liveEqHigh;
+    for (const peq of this.dlmsPeqFilters) {
+      dlmsTail.connect(peq);
+      dlmsTail = peq;
+    }
+    dlmsTail.connect(this.liveSubPolGain);
+    this.liveSubPolGain.connect(this.liveAmpMasterGain);
+    this.liveAmpMasterGain.connect(this.liveAmpLimiter);
+
+    this.liveAmpLimiter.connect(this.masterComp);
     this.masterComp.connect(this.masterSaturator);
     this.masterSaturator.connect(this.widthSplitter);
 
@@ -352,18 +481,29 @@ export class BpaAudioEngine {
   private buildAuxFx(ctx: AudioContext) {
     if (!this.masterInput) return;
 
-    // Convolver Reverb
+    // Convolver Reverb with 220 Hz Abbey-Road style HPF so reverb stays sparkling without mud
     this.reverbInput = ctx.createGain();
+    const reverbHpf = ctx.createBiquadFilter();
+    reverbHpf.type = 'highpass';
+    reverbHpf.frequency.value = 220;
+    reverbHpf.Q.value = 0.7;
     this.reverbConvolver = ctx.createConvolver();
     this.reverbConvolver.buffer = generateImpulseResponse(ctx, 'grand_hall');
     this.reverbReturn = ctx.createGain();
     this.reverbReturn.gain.value = 0.24;
-    this.reverbInput.connect(this.reverbConvolver);
+    this.reverbInput.connect(reverbHpf);
+    reverbHpf.connect(this.reverbConvolver);
     this.reverbConvolver.connect(this.reverbReturn);
     this.reverbReturn.connect(this.masterInput);
 
-    // Stereo Ping-Pong Delay
+    // Stereo Ping-Pong Delay with analog band-limit filters (180 Hz - 4.8 kHz)
     this.delayInput = ctx.createGain();
+    const delayHpf = ctx.createBiquadFilter();
+    delayHpf.type = 'highpass';
+    delayHpf.frequency.value = 180;
+    const delayLpf = ctx.createBiquadFilter();
+    delayLpf.type = 'lowpass';
+    delayLpf.frequency.value = 4800;
     this.delayNodeL = ctx.createDelay(2.0);
     this.delayNodeR = ctx.createDelay(2.0);
     this.delayNodeL.delayTime.value = 0.375;
@@ -376,7 +516,9 @@ export class BpaAudioEngine {
     this.delayReturn = ctx.createGain();
     this.delayReturn.gain.value = 0.16;
 
-    this.delayInput.connect(this.delayNodeL);
+    this.delayInput.connect(delayHpf);
+    delayHpf.connect(delayLpf);
+    delayLpf.connect(this.delayNodeL);
     this.delayNodeL.connect(this.delayFeedbackL);
     this.delayFeedbackL.connect(this.delayNodeR);
     this.delayNodeR.connect(this.delayFeedbackR);
@@ -484,8 +626,34 @@ export class BpaAudioEngine {
     eqHigh.type = 'highshelf';
     eqHigh.frequency.value = 8000;
     const comp = ctx.createDynamicsCompressor();
+    const compMakeup = ctx.createGain();
+    compMakeup.gain.value = 1;
+
+    // Dedicated Vocal FX Stage (Warmth, De-Esser, Exciter Air, ADT Stereo Doubler)
+    const vocalWarmth = ctx.createBiquadFilter();
+    vocalWarmth.type = 'peaking';
+    vocalWarmth.frequency.value = 210;
+    vocalWarmth.Q.value = 1.1;
+    vocalWarmth.gain.value = 0;
+
+    const vocalDeEsser = ctx.createBiquadFilter();
+    vocalDeEsser.type = 'peaking';
+    vocalDeEsser.frequency.value = 6500;
+    vocalDeEsser.Q.value = 3.2;
+    vocalDeEsser.gain.value = 0;
+
+    const vocalExciter = ctx.createBiquadFilter();
+    vocalExciter.type = 'highshelf';
+    vocalExciter.frequency.value = 10500;
+    vocalExciter.gain.value = 0;
+
+    const vocalDoublerDelay = ctx.createDelay(0.1);
+    vocalDoublerDelay.delayTime.value = 0.019;
+    const vocalDoublerWet = ctx.createGain();
+    vocalDoublerWet.gain.value = 0;
+
     const saturator = ctx.createWaveShaper();
-    saturator.curve = createSaturationCurve(0.08);
+    saturator.curve = createSaturationCurve(0);
     const sendReverb = ctx.createGain();
     const sendDelay = ctx.createGain();
     const sendChorus = ctx.createGain();
@@ -502,13 +670,22 @@ export class BpaAudioEngine {
     eqMid1.connect(eqMid2);
     eqMid2.connect(eqHigh);
     eqHigh.connect(comp);
-    comp.connect(saturator);
+    comp.connect(compMakeup);
+    compMakeup.connect(vocalWarmth);
+    vocalWarmth.connect(vocalDeEsser);
+    vocalDeEsser.connect(vocalExciter);
+    vocalExciter.connect(saturator);
+    // Parallel ADT vocal doubler branch
+    vocalExciter.connect(vocalDoublerDelay);
+    vocalDoublerDelay.connect(vocalDoublerWet);
+    vocalDoublerWet.connect(saturator);
+
     saturator.connect(panner);
     panner.connect(fader);
     fader.connect(analyser);
     fader.connect(this.masterInput);
 
-    // Aux sends post-compressor/saturator
+    // Aux sends post-fader
     fader.connect(sendReverb);
     sendReverb.connect(this.reverbInput);
     fader.connect(sendDelay);
@@ -526,7 +703,14 @@ export class BpaAudioEngine {
       eqMid2,
       eqHigh,
       comp,
+      compMakeup,
+      vocalWarmth,
+      vocalDeEsser,
+      vocalExciter,
+      vocalDoublerDelay,
+      vocalDoublerWet,
       saturator,
+      lastSatDrive: 0,
       sendReverb,
       sendDelay,
       sendChorus,
@@ -588,15 +772,41 @@ export class BpaAudioEngine {
       nodes.comp.ratio.setTargetAtTime(Math.max(1, dsp.compRatio), now, 0.02);
       nodes.comp.attack.setTargetAtTime(Math.max(0.001, dsp.compAttack), now, 0.02);
       nodes.comp.release.setTargetAtTime(Math.max(0.01, dsp.compRelease), now, 0.02);
+      nodes.compMakeup.gain.setTargetAtTime(dbToGain(dsp.compMakeupDb ?? 0), now, 0.02);
     } else {
       nodes.comp.threshold.setTargetAtTime(0, now, 0.02);
       nodes.comp.ratio.setTargetAtTime(1, now, 0.02);
+      nodes.compMakeup.gain.setTargetAtTime(1, now, 0.02);
     }
 
-    nodes.saturator.curve = createSaturationCurve(dsp.satDrive);
+    // Dedicated Vocal FX Chain (independent from track EQ & Mixer sends)
+    if (dsp.vocalFxEnabled) {
+      const warmthDb = (dsp.vocalWarmth ?? 0) * 4.5;
+      const deEssDb = -(dsp.vocalDeEsser ?? 0) * 9.5;
+      const exciterDb = (dsp.vocalExciter ?? 0) * 6.0;
+      const doublerWet = (dsp.vocalDoubler ?? 0) * 0.42;
+      const pitchDelayOffset = ((dsp.vocalPitchCents ?? 0) / 100) * 0.008;
+      nodes.vocalWarmth.gain.setTargetAtTime(warmthDb, now, 0.02);
+      nodes.vocalDeEsser.gain.setTargetAtTime(deEssDb, now, 0.02);
+      nodes.vocalExciter.gain.setTargetAtTime(exciterDb, now, 0.02);
+      nodes.vocalDoublerDelay.delayTime.setTargetAtTime(Math.max(0.008, 0.019 + pitchDelayOffset), now, 0.025);
+      nodes.vocalDoublerWet.gain.setTargetAtTime(doublerWet, now, 0.02);
+    } else {
+      nodes.vocalWarmth.gain.setTargetAtTime(0, now, 0.02);
+      nodes.vocalDeEsser.gain.setTargetAtTime(0, now, 0.02);
+      nodes.vocalExciter.gain.setTargetAtTime(0, now, 0.02);
+      nodes.vocalDoublerWet.gain.setTargetAtTime(0, now, 0.02);
+    }
+
+    if (Math.abs(nodes.lastSatDrive - dsp.satDrive) > 0.004) {
+      nodes.saturator.curve = createSaturationCurve(dsp.satDrive);
+      nodes.lastSatDrive = dsp.satDrive;
+    }
     nodes.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, dsp.pan)), now, 0.015);
-    nodes.sendReverb.gain.setTargetAtTime(dsp.sendReverb, now, 0.02);
-    nodes.sendDelay.gain.setTargetAtTime(dsp.sendDelay, now, 0.02);
+    const vocalRevBoost = dsp.vocalFxEnabled ? (dsp.vocalReverbMix ?? 0) * 0.55 : 0;
+    const vocalEchoBoost = dsp.vocalFxEnabled ? (dsp.vocalEchoMix ?? 0) * 0.55 : 0;
+    nodes.sendReverb.gain.setTargetAtTime(Math.min(1, dsp.sendReverb + vocalRevBoost), now, 0.02);
+    nodes.sendDelay.gain.setTargetAtTime(Math.min(1, dsp.sendDelay + vocalEchoBoost), now, 0.02);
     nodes.sendChorus.gain.setTargetAtTime(dsp.sendChorus, now, 0.02);
 
     const mutedBySolo = anySolo && !dsp.solo;
@@ -617,10 +827,21 @@ export class BpaAudioEngine {
     this.masterEqMid.gain.setTargetAtTime(bypass ? 0 : master.midGainDb, now, 0.02);
     this.masterEqHigh.gain.setTargetAtTime(bypass ? 0 : master.highGainDb, now, 0.02);
 
-    this.eq31Filters.forEach((f, idx) => {
-      const g = !bypass && master.eq31Enabled ? master.eq31Gains[idx] ?? 0 : 0;
+    // True Independent Channel A (Left) & Channel B (Right) 31-Band Graphic EQ
+    const gainsA = master.eq31Gains;
+    const gainsB = master.eq31Linked ? master.eq31Gains : (master.eq31GainsB ?? Array(31).fill(0));
+    this.eq31FiltersL.forEach((f, idx) => {
+      const g = !bypass && master.eq31Enabled ? gainsA[idx] ?? 0 : 0;
       f.gain.setTargetAtTime(g, now, 0.025);
     });
+    this.eq31FiltersR.forEach((f, idx) => {
+      const g = !bypass && master.eq31Enabled ? gainsB[idx] ?? 0 : 0;
+      f.gain.setTargetAtTime(g, now, 0.025);
+    });
+    const trimA = !bypass && master.eq31Enabled ? dbToGain(master.eq31LevelA ?? 0) : 1;
+    const trimB = !bypass && master.eq31Enabled ? dbToGain(master.eq31Linked ? (master.eq31LevelA ?? 0) : (master.eq31LevelB ?? 0)) : 1;
+    this.eq31TrimL?.gain.setTargetAtTime(trimA, now, 0.025);
+    this.eq31TrimR?.gain.setTargetAtTime(trimB, now, 0.025);
 
     if (!bypass && master.compEnabled) {
       this.masterComp.threshold.setTargetAtTime(master.compThresholdDb, now, 0.02);
@@ -632,11 +853,14 @@ export class BpaAudioEngine {
       this.masterComp.ratio.setTargetAtTime(1, now, 0.02);
     }
 
-    this.masterSaturator.curve = createSaturationCurve(bypass ? 0 : master.saturationDrive);
+    const nextMasterSat = bypass ? 0 : master.saturationDrive;
+    if (Math.abs(this.lastMasterSatDrive - nextMasterSat) > 0.004) {
+      this.masterSaturator.curve = createSaturationCurve(nextMasterSat);
+      this.lastMasterSatDrive = nextMasterSat;
+    }
 
-    // Stereo width M/S crossfeed matrix:
-    // w = 0 => mono (0.5 L + 0.5 R), w = 1 => normal (1 L + 0 R), w > 1 => widened (subtract opposite)
-    const w = bypass ? 1 : master.stereoWidth;
+    // Stereo width M/S crossfeed matrix clamped safely to [0, 1.8]
+    const w = bypass ? 1 : Math.max(0, Math.min(1.8, master.stereoWidth));
     const same = 0.5 + 0.5 * w;
     const cross = 0.5 - 0.5 * w;
     this.widthMidL?.gain.setTargetAtTime(same, now, 0.02);
@@ -646,10 +870,10 @@ export class BpaAudioEngine {
 
     if (!bypass && master.limiterEnabled) {
       this.masterLimiter.threshold.setTargetAtTime(master.limiterCeilingDb, now, 0.01);
-      this.masterLimiter.ratio.setTargetAtTime(20, now, 0.01);
+      this.masterLimiter.ratio.setTargetAtTime(18, now, 0.01);
     } else {
-      this.masterLimiter.threshold.setTargetAtTime(0, now, 0.01);
-      this.masterLimiter.ratio.setTargetAtTime(1, now, 0.01);
+      this.masterLimiter.threshold.setTargetAtTime(-0.5, now, 0.01);
+      this.masterLimiter.ratio.setTargetAtTime(12, now, 0.01);
     }
 
     this.masterGain.gain.setTargetAtTime(dbToGain(master.masterGainDb), now, 0.015);
@@ -671,11 +895,248 @@ export class BpaAudioEngine {
   }
 
   public applyLiveSoundDsp(live: LiveSoundDSP) {
-    if (!this.ctx || !this.liveEqLow || !this.liveEqMid || !this.liveEqHigh) return;
+    if (!this.ctx || !this.liveSubFilter || !this.liveEqLow || !this.liveEqMid || !this.liveEqHigh || !this.liveAmpMasterGain || !this.liveSubPolGain || !this.liveAmpLimiter) return;
     const now = this.ctx.currentTime;
-    this.liveEqLow.gain.setTargetAtTime(live.subMute ? -12 : live.outputEqLow, now, 0.03);
-    this.liveEqMid.gain.setTargetAtTime(live.midMute ? -12 : live.outputEqMid, now, 0.03);
-    this.liveEqHigh.gain.setTargetAtTime(live.highMute ? -12 : live.outputEqHigh, now, 0.03);
+
+    const dlmsUnitPower = live.dlmsUnitPower ?? true;
+    const ampPowerOn = live.ampPowerOn ?? true;
+    const preampPowerOn = live.preampPowerOn ?? true;
+    const ampLimiterOn = live.ampLimiterOn ?? true;
+    const subMuted = live.subMute || Boolean(live.ampSubMute) || live.speakerSubActive === false;
+    const lowMuted = live.lowMute || Boolean(live.ampLowMute) || live.speakerTopActive === false;
+    const midMuted = live.midMute || Boolean(live.ampMidMute) || live.speakerTopActive === false;
+    const highMuted = live.highMute || Boolean(live.ampHighMute) || live.speakerTopActive === false;
+    const allMuted = subMuted && lowMuted && midMuted && highMuted;
+
+    // Master Preamp + DLMS + Power Amplifier + Speaker Cabinet trim & power switches
+    const preGainDb = (live.preampGainDb ?? 0) * 0.45 + (live.preampPad20db ? -12 : 0);
+    const cabGainDb = (live.speakerCabLevelDb ?? 0) * 0.5;
+    const totalTrimGain = dbToGain(Math.max(-24, Math.min(6, preGainDb + cabGainDb)));
+    const poweredOn = dlmsUnitPower && ampPowerOn && preampPowerOn && !allMuted;
+    this.liveAmpMasterGain.gain.setTargetAtTime(poweredOn ? totalTrimGain : 0, now, 0.025);
+    const phaseSign = (live.subPolarityInvert ? -1 : 1) * (live.preampPhaseInvert ? -1 : 1);
+    this.liveSubPolGain.gain.setTargetAtTime(phaseSign, now, 0.015);
+
+    // Speaker Cabinet Acoustic Voicing offsets (Line Array / Studio Monitor / Stage Wedge / 4x12 Guitar Cab)
+    const cab = live.speakerCabModel ?? 'line_array_18';
+    const cabSubOff = cab === 'line_array_18' ? 1.4 : cab === 'guitar_4x12' ? -2.2 : cab === 'stage_wedge_15' ? -1.2 : 0;
+    const cabMidOff = cab === 'guitar_4x12' ? 2.2 : cab === 'stage_wedge_15' ? 1.5 : 0;
+    const cabHighOff = cab === 'guitar_4x12' ? -3.0 : cab === 'studio_monitor_8' ? 0.6 : cab === 'line_array_18' ? 1.0 : 0.4;
+    const hpfSubCut = live.preampHpf80 ? -5.0 : 0;
+    const tubeWarmthBoost = (live.preampTubeDrive ?? 0) * 1.8;
+
+    // 4-Way DLMS Crossover Frequencies + Combined DLMS, Power Amp, Tube Preamp & Speaker Cabinet Gains
+    const bridgeBoost = live.ampSubBridge ? 1.5 : 0;
+    const slopeQ = live.dlmsFilterSlope === 'BW-24' ? 1.0 : live.dlmsFilterSlope === 'BES-18' ? 0.65 : live.dlmsFilterSlope === 'LR-12' ? 0.72 : 0.85;
+    const subDb = subMuted ? -18 : Math.max(-18, Math.min(8, live.subGainDb * 0.55 + (live.ampSubGainDb ?? 0) * 0.5 + live.outputEqLow * 0.5 + bridgeBoost + cabSubOff + hpfSubCut + tubeWarmthBoost * 0.5));
+    const lowDb = lowMuted ? -16 : Math.max(-16, Math.min(6, live.lowGainDb * 0.55 + (live.ampLowGainDb ?? 0) * 0.5 + tubeWarmthBoost * 0.4));
+    const midDb = midMuted ? -16 : Math.max(-16, Math.min(6, live.midGainDb * 0.55 + (live.ampMidGainDb ?? 0) * 0.5 + live.outputEqMid * 0.6 + cabMidOff));
+    const highDb = highMuted ? -18 : Math.max(-18, Math.min(8, live.highGainDb * 0.55 + (live.ampHighGainDb ?? 0) * 0.5 + live.outputEqHigh * 0.5 + cabHighOff));
+
+    this.liveSubFilter.frequency.setTargetAtTime(Math.max(40, Math.min(180, live.subFreq)), now, 0.03);
+    this.liveSubFilter.gain.setTargetAtTime(subDb, now, 0.03);
+
+    this.liveEqLow.frequency.setTargetAtTime(Math.max(120, Math.min(600, live.lowMidFreq)), now, 0.03);
+    this.liveEqLow.Q.setTargetAtTime(slopeQ, now, 0.03);
+    this.liveEqLow.gain.setTargetAtTime(lowDb, now, 0.03);
+
+    this.liveEqMid.frequency.setTargetAtTime(Math.max(600, Math.min(4000, live.midHighFreq * 0.55)), now, 0.03);
+    this.liveEqMid.Q.setTargetAtTime(slopeQ, now, 0.03);
+    this.liveEqMid.gain.setTargetAtTime(midDb, now, 0.03);
+
+    this.liveEqHigh.frequency.setTargetAtTime(Math.max(2000, Math.min(12000, live.midHighFreq * 1.4)), now, 0.03);
+    this.liveEqHigh.gain.setTargetAtTime(highDb, now, 0.03);
+
+    // 6-Band DLMS Parametric Output EQ
+    const peqOn = live.dlmsPeqEnabled ?? true;
+    const bands = live.dlmsPeqBands ?? [];
+    this.dlmsPeqFilters.forEach((filter, idx) => {
+      const b = bands[idx];
+      if (peqOn && b) {
+        filter.frequency.setTargetAtTime(Math.max(20, Math.min(20000, b.freq)), now, 0.025);
+        filter.Q.setTargetAtTime(Math.max(0.4, Math.min(10, b.q)), now, 0.025);
+        filter.gain.setTargetAtTime(Math.max(-12, Math.min(12, b.gain)), now, 0.025);
+      } else {
+        filter.gain.setTargetAtTime(0, now, 0.025);
+      }
+    });
+
+    // Power Amp / DLMS Speaker Protection Limiter
+    if (ampLimiterOn) {
+      this.liveAmpLimiter.threshold.setTargetAtTime(Math.max(-24, Math.min(-0.5, live.limiterThresholdDb)), now, 0.02);
+      this.liveAmpLimiter.ratio.setTargetAtTime(Math.max(2, Math.min(20, live.dlmsLimiterRatio ?? 16)), now, 0.02);
+      this.liveAmpLimiter.attack.setTargetAtTime(Math.max(0.001, Math.min(0.1, (live.dlmsLimiterAttackMs ?? 4) / 1000)), now, 0.02);
+      this.liveAmpLimiter.release.setTargetAtTime(Math.max(0.02, Math.min(1.0, (live.dlmsLimiterReleaseMs ?? 140) / 1000)), now, 0.02);
+    } else {
+      this.liveAmpLimiter.threshold.setTargetAtTime(-0.5, now, 0.02);
+      this.liveAmpLimiter.ratio.setTargetAtTime(4, now, 0.02);
+    }
+  }
+
+  public playGuitarAmpNote(
+    instrument: 'electric_guitar' | 'acoustic_guitar' | 'overdrive_guitar' | 'slap_bass',
+    midiNote: number,
+    velocity = 0.85,
+    ampCfg?: {
+      powerOn: boolean;
+      gain: number; // 0..1
+      bassDb: number;
+      midDb: number;
+      trebleDb: number;
+      presenceDb: number;
+      masterVol: number; // 0..1
+      cabType: '4x12' | '2x12' | 'acoustic_direct';
+      reverbSend: number; // 0..1
+    },
+  ) {
+    const ctx = this.ensureContext();
+    if (!this.masterInput) return;
+    if (ampCfg && !ampCfg.powerOn) return;
+
+    const now = ctx.currentTime;
+    const pre = ctx.createGain();
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = createSaturationCurve(ampCfg ? ampCfg.gain * (instrument === 'overdrive_guitar' ? 0.95 : 0.45) : 0);
+    shaper.oversample = '2x';
+
+    const bass = ctx.createBiquadFilter();
+    bass.type = 'lowshelf';
+    bass.frequency.value = 120;
+    bass.gain.value = ampCfg?.bassDb ?? 0;
+
+    const mid = ctx.createBiquadFilter();
+    mid.type = 'peaking';
+    mid.frequency.value = 850;
+    mid.Q.value = 1.1;
+    mid.gain.value = ampCfg?.midDb ?? 0;
+
+    const treble = ctx.createBiquadFilter();
+    treble.type = 'highshelf';
+    treble.frequency.value = 3400;
+    treble.gain.value = ampCfg?.trebleDb ?? 0;
+
+    const presence = ctx.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = 4800;
+    presence.Q.value = 1.4;
+    presence.gain.value = ampCfg?.presenceDb ?? 0;
+
+    const cabLpf = ctx.createBiquadFilter();
+    cabLpf.type = 'lowpass';
+    cabLpf.frequency.value =
+      ampCfg?.cabType === '4x12' ? 4600 : ampCfg?.cabType === '2x12' ? 6200 : 16000;
+    cabLpf.Q.value = ampCfg?.cabType === 'acoustic_direct' ? 0.7 : 1.15;
+
+    const outGain = ctx.createGain();
+    outGain.gain.value = Math.max(0.05, Math.min(1.2, ampCfg?.masterVol ?? 0.85));
+
+    pre.connect(shaper);
+    shaper.connect(bass);
+    bass.connect(mid);
+    mid.connect(treble);
+    treble.connect(presence);
+    presence.connect(cabLpf);
+    cabLpf.connect(outGain);
+    outGain.connect(this.masterInput);
+
+    if (this.reverbInput && (ampCfg?.reverbSend ?? 0.15) > 0.01) {
+      const revSend = ctx.createGain();
+      revSend.gain.value = ampCfg?.reverbSend ?? 0.15;
+      outGain.connect(revSend);
+      revSend.connect(this.reverbInput);
+    }
+
+    triggerSynthNote(ctx, pre, instrument, midiNote, velocity, 1.1, now);
+  }
+
+  public getLiveLimiterReduction(): number {
+    return this.liveAmpLimiter ? Math.abs(this.liveAmpLimiter.reduction) : 0;
+  }
+
+  public togglePinkNoise(enable: boolean): boolean {
+    const ctx = this.ensureContext();
+    if (enable) {
+      if (this.pinkNoiseSource) return true;
+      const len = ctx.sampleRate * 4;
+      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buf.getChannelData(ch);
+        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + white * 0.0555179;
+          b1 = 0.99332 * b1 + white * 0.0750759;
+          b2 = 0.96900 * b2 + white * 0.1538520;
+          b3 = 0.86650 * b3 + white * 0.3104856;
+          b4 = 0.55000 * b4 + white * 0.5329522;
+          b5 = -0.7616 * b5 - white * 0.0168980;
+          data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.032;
+          b6 = white * 0.115926;
+        }
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.45;
+      src.connect(gain);
+      gain.connect(this.masterInput || ctx.destination);
+      src.start();
+      this.pinkNoiseSource = src;
+      this.pinkNoiseGain = gain;
+      return true;
+    } else {
+      if (this.pinkNoiseSource) {
+        try {
+          this.pinkNoiseSource.stop();
+          this.pinkNoiseSource.disconnect();
+          this.pinkNoiseGain?.disconnect();
+        } catch {
+          // ignore
+        }
+        this.pinkNoiseSource = null;
+        this.pinkNoiseGain = null;
+      }
+      return false;
+    }
+  }
+
+  public setClarityMode(mode: 'studio' | 'flat' | 'vocal' | 'live') {
+    this.clarityMode = mode;
+    this.applyClarityMode(mode);
+  }
+
+  public getClarityMode(): 'studio' | 'flat' | 'vocal' | 'live' {
+    return this.clarityMode;
+  }
+
+  private applyClarityMode(mode: 'studio' | 'flat' | 'vocal' | 'live') {
+    if (!this.ctx || !this.masterHpf || !this.masterDeMud || !this.masterAir) return;
+    const now = this.ctx.currentTime;
+    if (mode === 'flat') {
+      this.masterHpf.frequency.setTargetAtTime(20, now, 0.03);
+      this.masterDeMud.gain.setTargetAtTime(0, now, 0.03);
+      this.masterAir.gain.setTargetAtTime(0, now, 0.03);
+    } else if (mode === 'vocal') {
+      this.masterHpf.frequency.setTargetAtTime(42, now, 0.03);
+      this.masterDeMud.frequency.setTargetAtTime(260, now, 0.03);
+      this.masterDeMud.gain.setTargetAtTime(-1.8, now, 0.03);
+      this.masterAir.frequency.setTargetAtTime(9500, now, 0.03);
+      this.masterAir.gain.setTargetAtTime(1.8, now, 0.03);
+    } else if (mode === 'live') {
+      this.masterHpf.frequency.setTargetAtTime(34, now, 0.03);
+      this.masterDeMud.frequency.setTargetAtTime(320, now, 0.03);
+      this.masterDeMud.gain.setTargetAtTime(-1.5, now, 0.03);
+      this.masterAir.frequency.setTargetAtTime(10500, now, 0.03);
+      this.masterAir.gain.setTargetAtTime(1.4, now, 0.03);
+    } else {
+      // 'studio' — balanced crystal clarity
+      this.masterHpf.frequency.setTargetAtTime(28, now, 0.03);
+      this.masterDeMud.frequency.setTargetAtTime(290, now, 0.03);
+      this.masterDeMud.gain.setTargetAtTime(-0.9, now, 0.03);
+      this.masterAir.frequency.setTargetAtTime(11000, now, 0.03);
+      this.masterAir.gain.setTargetAtTime(0.8, now, 0.03);
+    }
   }
 
   public playSample(sampleId: SampleId, gain = 0.85, pitchSemitones = 0, targetTrackId?: string, startTime?: number) {
@@ -1190,7 +1651,7 @@ export class BpaAudioEngine {
     for (let b = 0; b < 8; b++) {
       mixInto(kick, b * beatSec, 0.78);
       mixInto(hat, b * beatSec + beatSec * 0.5, 0.45);
-      if (b % 2 === 0 || sampleId.includes('ketipung') || sampleId.includes('kendang') || sampleId.includes('rebana')) {
+      if (b % 2 === 0 || sampleId.includes('guitar') || sampleId.includes('clap')) {
         mixInto(base, b * beatSec + (b % 2 === 1 ? beatSec * 0.25 : 0), 0.72);
       }
     }
@@ -1299,13 +1760,25 @@ export class BpaAudioEngine {
     this.deckB.xfadeGain.gain.setTargetAtTime(gainB, this.ctx.currentTime, 0.015);
   }
 
-  // Real Microphone Capture & Monitoring
-  public async startMicInput(monitor = false, gainDb = 0): Promise<boolean> {
+  // Real Microphone / Soundcard / Stereo Mix Capture & Monitoring
+  public async startMicInput(
+    monitor = false,
+    gainDb = 0,
+    deviceId?: string,
+    rawStudioMode = true,
+  ): Promise<boolean> {
     const ctx = this.ensureContext();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('Microphone capture is not supported in this browser.');
     }
-    this.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    this.stopMicInput();
+    const audioConstraints: MediaTrackConstraints = {
+      ...(deviceId && deviceId !== 'default' ? { deviceId: { exact: deviceId } } : {}),
+      echoCancellation: !rawStudioMode,
+      noiseSuppression: !rawStudioMode,
+      autoGainControl: !rawStudioMode,
+    };
+    this.micStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
     this.micSource = ctx.createMediaStreamSource(this.micStream);
     this.micGain = ctx.createGain();
     this.micGain.gain.value = dbToGain(gainDb);
@@ -1392,6 +1865,294 @@ export class BpaAudioEngine {
     this.micAnalyser = null;
   }
 
+  private wireExternalStream(
+    ctx: AudioContext,
+    stream: MediaStream,
+    opts: {
+      gainDb?: number;
+      lowDb?: number;
+      midDb?: number;
+      highDb?: number;
+      compEnabled?: boolean;
+      reverbSend?: number;
+      ducking?: boolean;
+      monitor?: boolean;
+    },
+  ) {
+    this.extStream = stream;
+    this.extSource = ctx.createMediaStreamSource(stream);
+    this.extGain = ctx.createGain();
+    this.extGain.gain.value = dbToGain(opts.gainDb ?? 0);
+
+    this.extEqLow = ctx.createBiquadFilter();
+    this.extEqLow.type = 'lowshelf';
+    this.extEqLow.frequency.value = 110;
+    this.extEqLow.gain.value = opts.lowDb ?? 0;
+
+    this.extEqMid = ctx.createBiquadFilter();
+    this.extEqMid.type = 'peaking';
+    this.extEqMid.frequency.value = 1100;
+    this.extEqMid.Q.value = 1.0;
+    this.extEqMid.gain.value = opts.midDb ?? 0;
+
+    this.extEqHigh = ctx.createBiquadFilter();
+    this.extEqHigh.type = 'highshelf';
+    this.extEqHigh.frequency.value = 8000;
+    this.extEqHigh.gain.value = opts.highDb ?? 0;
+
+    this.extComp = ctx.createDynamicsCompressor();
+    this.extComp.threshold.value = opts.compEnabled === false ? 0 : -16;
+    this.extComp.ratio.value = opts.compEnabled === false ? 1 : 3.5;
+    this.extComp.attack.value = 0.008;
+    this.extComp.release.value = 0.16;
+
+    this.extDuckGain = ctx.createGain();
+    this.extDuckGain.gain.value = opts.ducking ? dbToGain(-10) : 1;
+
+    this.extSendReverb = ctx.createGain();
+    this.extSendReverb.gain.value = opts.reverbSend ?? 0;
+
+    this.extAnalyser = ctx.createAnalyser();
+    this.extAnalyser.fftSize = 512;
+    this.extTimeData = makeFloatBuffer(this.extAnalyser.fftSize);
+
+    this.extMonitorGain = ctx.createGain();
+    this.extMonitorGain.gain.value = opts.monitor === false ? 0 : 1;
+
+    this.extSource.connect(this.extGain);
+    this.extGain.connect(this.extEqLow);
+    this.extEqLow.connect(this.extEqMid);
+    this.extEqMid.connect(this.extEqHigh);
+    this.extEqHigh.connect(this.extComp);
+    this.extComp.connect(this.extDuckGain);
+    this.extDuckGain.connect(this.extAnalyser);
+    this.extDuckGain.connect(this.extMonitorGain);
+    this.extMonitorGain.connect(this.masterInput || ctx.destination);
+
+    if (this.reverbInput) {
+      this.extDuckGain.connect(this.extSendReverb);
+      this.extSendReverb.connect(this.reverbInput);
+    }
+
+    const audioTracks = stream.getAudioTracks();
+    if (audioTracks[0]) {
+      audioTracks[0].onended = () => {
+        this.stopSystemAudioCapture();
+      };
+    }
+  }
+
+  // Mode A: Live YouTube / Browser Tab / System Loopback Audio Capture -> Master DSP Rack
+  public async startSystemAudioCapture(opts: {
+    gainDb?: number;
+    lowDb?: number;
+    midDb?: number;
+    highDb?: number;
+    compEnabled?: boolean;
+    reverbSend?: number;
+    ducking?: boolean;
+    monitor?: boolean;
+  } = {}): Promise<{ ok: boolean; label: string; error?: string; policyBlocked?: boolean }> {
+    const ctx = this.ensureContext();
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      return {
+        ok: false,
+        label: '',
+        policyBlocked: true,
+        error: 'Mode Capture Tab memerlukan Chrome/Edge di tab penuh atau aplikasi Windows .exe. Anda juga bisa langsung memakai Mode Input Soundcard / Stereo Mix / VB-Cable di sebelah.',
+      };
+    }
+
+    try {
+      this.stopSystemAudioCapture();
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+
+      const audioTracks = stream.getAudioTracks();
+      if (audioTracks.length === 0) {
+        stream.getTracks().forEach((t) => t.stop());
+        return {
+          ok: false,
+          label: '',
+          error: 'Audio tidak ikut dibagikan. Ulangi lalu centang kotak "Bagikan audio tab / sistem".',
+        };
+      }
+
+      // Drop video track immediately to keep CPU/GPU usage near zero
+      stream.getVideoTracks().forEach((vt) => vt.stop());
+
+      this.wireExternalStream(ctx, stream, opts);
+      return { ok: true, label: audioTracks[0].label || 'System / YouTube Audio' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const lower = msg.toLowerCase();
+      if (lower.includes('permissions policy') || lower.includes('display-capture') || lower.includes('disallowed')) {
+        return {
+          ok: false,
+          label: '',
+          policyBlocked: true,
+          error: 'Jendela preview iframe membatasi fitur Capture Layar/Tab. Klik tombol "Buka di Tab Penuh" atau gunakan "Mode Input Soundcard / Stereo Mix / VB-Cable" agar langsung jalan sekarang juga.',
+        };
+      }
+      return {
+        ok: false,
+        label: '',
+        error: msg || 'Pengambilan audio dibatalkan oleh pengguna.',
+      };
+    }
+  }
+
+  // Mode B: Universal Live Streaming / Soundcard / USB Mixer / Stereo Mix / VB-Cable Input -> Master DSP Rack (works everywhere, even in iframe!)
+  public async startExternalInputCapture(
+    deviceId: string,
+    opts: {
+      gainDb?: number;
+      lowDb?: number;
+      midDb?: number;
+      highDb?: number;
+      compEnabled?: boolean;
+      reverbSend?: number;
+      ducking?: boolean;
+      monitor?: boolean;
+    } = {},
+  ): Promise<{ ok: boolean; label: string; error?: string }> {
+    const ctx = this.ensureContext();
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      return {
+        ok: false,
+        label: '',
+        error: 'Akses input audio tidak tersedia di perangkat ini.',
+      };
+    }
+    try {
+      this.stopSystemAudioCapture();
+      const constraints: MediaTrackConstraints = {
+        ...(deviceId && deviceId !== 'default' ? { deviceId: { exact: deviceId } } : {}),
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: constraints });
+      this.wireExternalStream(ctx, stream, opts);
+      const trackLabel = stream.getAudioTracks()[0]?.label || 'Soundcard / Line Input';
+      return { ok: true, label: trackLabel };
+    } catch (err) {
+      return {
+        ok: false,
+        label: '',
+        error: err instanceof Error ? err.message : 'Gagal membuka input soundcard / Stereo Mix.',
+      };
+    }
+  }
+
+  public updateExternalAudioDsp(opts: {
+    gainDb: number;
+    lowDb: number;
+    midDb: number;
+    highDb: number;
+    compEnabled?: boolean;
+    reverbSend?: number;
+    ducking?: boolean;
+    monitor: boolean;
+  }) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.extGain?.gain.setTargetAtTime(dbToGain(opts.gainDb), now, 0.02);
+    this.extEqLow?.gain.setTargetAtTime(opts.lowDb, now, 0.02);
+    this.extEqMid?.gain.setTargetAtTime(opts.midDb, now, 0.02);
+    this.extEqHigh?.gain.setTargetAtTime(opts.highDb, now, 0.02);
+    if (this.extComp) {
+      const active = opts.compEnabled !== false;
+      this.extComp.threshold.setTargetAtTime(active ? -16 : 0, now, 0.02);
+      this.extComp.ratio.setTargetAtTime(active ? 3.5 : 1, now, 0.02);
+    }
+    this.extDuckGain?.gain.setTargetAtTime(opts.ducking ? dbToGain(-10) : 1, now, 0.04);
+    this.extSendReverb?.gain.setTargetAtTime(opts.reverbSend ?? 0, now, 0.02);
+    this.extMonitorGain?.gain.setTargetAtTime(opts.monitor ? 1 : 0, now, 0.02);
+  }
+
+  public getExternalAudioLevel(): number {
+    if (!this.extAnalyser) return 0;
+    this.extAnalyser.getFloatTimeDomainData(this.extTimeData);
+    let max = 0;
+    for (let i = 0; i < this.extTimeData.length; i++) {
+      const a = Math.abs(this.extTimeData[i]);
+      if (a > max) max = a;
+    }
+    return max;
+  }
+
+  public isSystemAudioActive(): boolean {
+    return Boolean(this.extStream && this.extStream.getAudioTracks().some((t) => t.readyState === 'live'));
+  }
+
+  public stopSystemAudioCapture() {
+    this.extStream?.getTracks().forEach((t) => t.stop());
+    this.extStream = null;
+    try {
+      this.extSource?.disconnect();
+      this.extGain?.disconnect();
+      this.extEqLow?.disconnect();
+      this.extEqMid?.disconnect();
+      this.extEqHigh?.disconnect();
+      this.extComp?.disconnect();
+      this.extDuckGain?.disconnect();
+      this.extSendReverb?.disconnect();
+      this.extMonitorGain?.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    this.extSource = null;
+    this.extGain = null;
+    this.extEqLow = null;
+    this.extEqMid = null;
+    this.extEqHigh = null;
+    this.extComp = null;
+    this.extDuckGain = null;
+    this.extSendReverb = null;
+    this.extMonitorGain = null;
+    this.extAnalyser = null;
+  }
+
+  // Live Master Broadcast Recording (records the full live Master DSP Bus for Live Streaming / Podcast)
+  public startLiveBroadcastRecording(): boolean {
+    const ctx = this.ensureContext();
+    if (!this.masterGain) return false;
+    if (!this.masterStreamDest) {
+      this.masterStreamDest = ctx.createMediaStreamDestination();
+      this.masterGain.connect(this.masterStreamDest);
+    }
+    this.liveMasterChunks = [];
+    this.liveMasterRecorder = new MediaRecorder(this.masterStreamDest.stream);
+    this.liveMasterRecorder.ondataavailable = (e) => {
+      if (e.data.size > 0) this.liveMasterChunks.push(e.data);
+    };
+    this.liveMasterRecorder.start();
+    return true;
+  }
+
+  public stopLiveBroadcastRecording(): Promise<Blob | null> {
+    return new Promise((resolve) => {
+      if (!this.liveMasterRecorder) {
+        resolve(null);
+        return;
+      }
+      const rec = this.liveMasterRecorder;
+      rec.onstop = () => {
+        const blob = new Blob(this.liveMasterChunks, { type: rec.mimeType || 'audio/webm' });
+        resolve(blob);
+      };
+      rec.stop();
+      this.liveMasterRecorder = null;
+    });
+  }
+
   // Real Offline Audio Bounce / Mixdown to WAV
   public async bounceProjectToWav(
     project: DawProject,
@@ -1406,8 +2167,24 @@ export class BpaAudioEngine {
 
     const offline = new OfflineAudioContext(2, Math.floor(sampleRate * durationSec), sampleRate);
 
-    // Build master offline bus
+    // Build master offline bus with sub-rumble HPF, clarity filters, 31-band EQ, comp & limiter
     const masterIn = offline.createGain();
+    const mHpf = offline.createBiquadFilter();
+    mHpf.type = 'highpass';
+    mHpf.frequency.value = this.clarityMode === 'vocal' ? 42 : this.clarityMode === 'live' ? 34 : this.clarityMode === 'flat' ? 20 : 28;
+    mHpf.Q.value = 0.707;
+
+    const mDeMud = offline.createBiquadFilter();
+    mDeMud.type = 'peaking';
+    mDeMud.frequency.value = this.clarityMode === 'vocal' ? 260 : this.clarityMode === 'live' ? 320 : 290;
+    mDeMud.Q.value = 1.3;
+    mDeMud.gain.value = this.clarityMode === 'flat' ? 0 : this.clarityMode === 'vocal' ? -1.8 : this.clarityMode === 'live' ? -1.5 : -0.9;
+
+    const mAir = offline.createBiquadFilter();
+    mAir.type = 'highshelf';
+    mAir.frequency.value = this.clarityMode === 'vocal' ? 9500 : this.clarityMode === 'live' ? 10500 : 11000;
+    mAir.gain.value = this.clarityMode === 'flat' ? 0 : this.clarityMode === 'vocal' ? 1.8 : this.clarityMode === 'live' ? 1.4 : 0.8;
+
     const mLow = offline.createBiquadFilter();
     mLow.type = 'lowshelf';
     mLow.frequency.value = 100;
@@ -1421,22 +2198,42 @@ export class BpaAudioEngine {
     mHigh.frequency.value = 7500;
     mHigh.gain.value = project.master.bypassMastering ? 0 : project.master.highGainDb;
 
+    const mEq31 = EQ31_FREQUENCIES.map((freq, idx) => {
+      const f = offline.createBiquadFilter();
+      f.type = 'peaking';
+      f.frequency.value = freq;
+      f.Q.value = 4.2;
+      f.gain.value = !project.master.bypassMastering && project.master.eq31Enabled ? project.master.eq31Gains[idx] ?? 0 : 0;
+      return f;
+    });
+
     const mComp = offline.createDynamicsCompressor();
     mComp.threshold.value = project.master.compEnabled && !project.master.bypassMastering ? project.master.compThresholdDb : 0;
     mComp.ratio.value = project.master.compEnabled && !project.master.bypassMastering ? project.master.compRatio : 1;
+    mComp.attack.value = Math.max(0.001, project.master.compAttack);
+    mComp.release.value = Math.max(0.02, project.master.compRelease);
 
     const mLim = offline.createDynamicsCompressor();
     mLim.threshold.value = project.master.limiterEnabled && !project.master.bypassMastering ? project.master.limiterCeilingDb : 0;
     mLim.ratio.value = 20;
-    mLim.attack.value = 0.002;
+    mLim.attack.value = 0.001;
+    mLim.release.value = 0.08;
 
     const mGain = offline.createGain();
     mGain.gain.value = dbToGain(project.master.masterGainDb);
 
-    masterIn.connect(mLow);
+    masterIn.connect(mHpf);
+    mHpf.connect(mDeMud);
+    mDeMud.connect(mAir);
+    mAir.connect(mLow);
     mLow.connect(mMid);
     mMid.connect(mHigh);
-    mHigh.connect(mComp);
+    let mTail: AudioNode = mHigh;
+    for (const band of mEq31) {
+      mTail.connect(band);
+      mTail = band;
+    }
+    mTail.connect(mComp);
     mComp.connect(mLim);
     mLim.connect(mGain);
     mGain.connect(offline.destination);
@@ -1457,29 +2254,79 @@ export class BpaAudioEngine {
       const mutedBySolo = anySolo && !track.dsp.solo;
       if (track.dsp.mute || mutedBySolo) continue;
 
-      const chGain = offline.createGain();
-      const vcaDb = track.dsp.vcaGroup > 0 ? project.vcaGains[track.dsp.vcaGroup - 1] ?? 0 : 0;
-      chGain.gain.value = dbToGain(track.dsp.volumeDb + vcaDb);
+      const chIn = offline.createGain();
+      chIn.gain.value = dbToGain(track.dsp.inputGainDb) * (track.dsp.phaseInvert ? -1 : 1);
 
-      const chPan = offline.createStereoPanner();
-      chPan.pan.value = Math.max(-1, Math.min(1, track.dsp.pan));
+      const chHpf = offline.createBiquadFilter();
+      chHpf.type = 'highpass';
+      chHpf.frequency.value = Math.max(20, Math.min(2000, track.dsp.hpfFreq));
+
+      const chLpf = offline.createBiquadFilter();
+      chLpf.type = 'lowpass';
+      chLpf.frequency.value = Math.max(800, Math.min(20000, track.dsp.lpfFreq));
 
       const chLow = offline.createBiquadFilter();
       chLow.type = 'lowshelf';
       chLow.frequency.value = 100;
       chLow.gain.value = track.dsp.eqBypass ? 0 : track.dsp.eqLowGain;
 
+      const chMid1 = offline.createBiquadFilter();
+      chMid1.type = 'peaking';
+      chMid1.frequency.value = track.dsp.eqMid1Freq;
+      chMid1.Q.value = track.dsp.eqMid1Q;
+      chMid1.gain.value = track.dsp.eqBypass ? 0 : track.dsp.eqMid1Gain;
+
+      const chMid2 = offline.createBiquadFilter();
+      chMid2.type = 'peaking';
+      chMid2.frequency.value = track.dsp.eqMid2Freq;
+      chMid2.Q.value = track.dsp.eqMid2Q;
+      chMid2.gain.value = track.dsp.eqBypass ? 0 : track.dsp.eqMid2Gain;
+
       const chHigh = offline.createBiquadFilter();
       chHigh.type = 'highshelf';
       chHigh.frequency.value = 8000;
       chHigh.gain.value = track.dsp.eqBypass ? 0 : track.dsp.eqHighGain;
 
-      chLow.connect(chHigh);
-      chHigh.connect(chPan);
+      const chComp = offline.createDynamicsCompressor();
+      chComp.threshold.value = track.dsp.compEnabled ? track.dsp.compThreshold : 0;
+      chComp.ratio.value = track.dsp.compEnabled ? Math.max(1, track.dsp.compRatio) : 1;
+      chComp.attack.value = Math.max(0.001, track.dsp.compAttack);
+      chComp.release.value = Math.max(0.01, track.dsp.compRelease);
+
+      const chPan = offline.createStereoPanner();
+      chPan.pan.value = Math.max(-1, Math.min(1, track.dsp.pan));
+
+      const chGain = offline.createGain();
+      const vcaDb = track.dsp.vcaGroup > 0 ? project.vcaGains[track.dsp.vcaGroup - 1] ?? 0 : 0;
+      chGain.gain.value = dbToGain(track.dsp.volumeDb + vcaDb);
+
+      chIn.connect(chHpf);
+      chHpf.connect(chLpf);
+      chLpf.connect(chLow);
+      chLow.connect(chMid1);
+      chMid1.connect(chMid2);
+      chMid2.connect(chHigh);
+      chHigh.connect(chComp);
+      chComp.connect(chPan);
       chPan.connect(chGain);
       chGain.connect(masterIn);
 
       for (const clip of track.clips) {
+        if (clip.customAudioKey) {
+          const customBuf = this.customBuffers.get(clip.customAudioKey);
+          if (customBuf && clip.startBar >= startBarOffset && clip.startBar < startBarOffset + renderBars) {
+            const src = offline.createBufferSource();
+            src.buffer = customBuf;
+            src.playbackRate.value = Math.pow(2, clip.pitchSemitones / 12);
+            const hitGain = offline.createGain();
+            hitGain.gain.value = dbToGain(clip.gainDb);
+            src.connect(hitGain);
+            hitGain.connect(chIn);
+            src.start((clip.startBar - startBarOffset) * secPerBar);
+          }
+          continue;
+        }
+
         const totalStepsInClip = Math.floor(clip.lengthBars * 16);
         for (let s = 0; s < totalStepsInClip; s++) {
           const absBar = clip.startBar + s / 16;
@@ -1495,8 +2342,23 @@ export class BpaAudioEngine {
               const hitGain = offline.createGain();
               hitGain.gain.value = vel * dbToGain(clip.gainDb);
               src.connect(hitGain);
-              hitGain.connect(chLow);
+              hitGain.connect(chIn);
               src.start(timeSec);
+            }
+          } else if (clip.notes && clip.notes.length > 0) {
+            const localStep = s % 16;
+            for (const n of clip.notes) {
+              if (n.step === localStep) {
+                triggerSynthNote(
+                  offline,
+                  chIn,
+                  track.instrument || 'synth_lead',
+                  n.midi + clip.pitchSemitones,
+                  n.velocity * dbToGain(clip.gainDb),
+                  (secPerBar / 16) * 2.2,
+                  timeSec,
+                );
+              }
             }
           }
         }
