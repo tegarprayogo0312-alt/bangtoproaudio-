@@ -69,6 +69,10 @@ jobs:
       - name: Generate & sync Android project
         run: |
           if [ ! -d "android" ]; then npx cap add android; fi
+          if [ -f "android/variables.gradle" ]; then
+            sed -i 's/minSdkVersion = 26/minSdkVersion = 24/g' android/variables.gradle
+            sed -i 's/minSdkVersion = 25/minSdkVersion = 24/g' android/variables.gradle
+          fi
           npx cap sync android
           if [ -n "$ANDROID_HOME" ]; then echo "sdk.dir=$ANDROID_HOME" > android/local.properties; fi
 
@@ -76,9 +80,11 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Rename APK for release
+      - name: Rename & verify APK integrity
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk BPA_PROFESSIONAL_DAW_STUDIO_v2.4.0.apk
+          unzip -t BPA_PROFESSIONAL_DAW_STUDIO_v2.4.0.apk | tail -n 5
+          ls -lh BPA_PROFESSIONAL_DAW_STUDIO_v2.4.0.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -98,8 +104,11 @@ jobs:
         with:
           path: release-assets
 
-      - name: List downloaded binaries
-        run: ls -lhR release-assets
+      - name: Verify binaries & generate SHA256 checksums
+        run: |
+          ls -lhR release-assets
+          sha256sum release-assets/BPA-DAW-Windows-EXE/*.exe release-assets/BPA-DAW-Android-APK/*.apk > release-assets/SHA256SUMS.txt
+          cat release-assets/SHA256SUMS.txt
 
       - name: Publish direct download links on GitHub Releases
         run: |
@@ -108,12 +117,14 @@ jobs:
             gh release upload "$TAG" \
               release-assets/BPA-DAW-Windows-EXE/*.exe \
               release-assets/BPA-DAW-Android-APK/*.apk \
+              release-assets/SHA256SUMS.txt \
               --repo "${{ github.repository }}" --clobber
           else
             gh release create "$TAG" \
               release-assets/BPA-DAW-Windows-EXE/*.exe \
               release-assets/BPA-DAW-Android-APK/*.apk \
+              release-assets/SHA256SUMS.txt \
               --repo "${{ github.repository }}" \
               --title "BPA Professional DAW Studio v2.4.0" \
-              --notes "Unduhan langsung Windows Installer (.exe), Portable (.exe), dan Android (.apk) — BANGTO PRO AUDIO."
+              --notes "Unduhan langsung Windows Installer (.exe), Portable (.exe), dan Android (.apk) - BANGTO PRO AUDIO. Download langsung dari browser PC/HP (JANGAN kirim lewat WhatsApp karena file bisa korup/terpotong)."
           fi
