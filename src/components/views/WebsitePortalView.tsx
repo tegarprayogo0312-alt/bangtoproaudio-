@@ -27,8 +27,10 @@ import GUITAR_AMP_IMG from '../../assets/images/guitar_amp_stack_1798257104848.j
 import PA_SPEAKERS_IMG from '../../assets/images/pa_line_array_speakers_1798257106294.jpg';
 import MASTERING_IMG from '../../assets/images/bpa_mastering_suite_1798238995431.jpg';
 
-const STORAGE_SUPPORT_QR_KEY = 'bpa_portal_support_qr_config_v1';
-const PUBLIC_WEB_APP_URL = 'https://ais-pre-pei5wsv2vnv3ktdnwgnazw-228567500791.asia-east1.run.app';
+const STORAGE_SUPPORT_QR_KEY = 'bpa_portal_support_qr_config_v2';
+const STORAGE_EXE_URL_KEY = 'bpa_portal_exe_release_config_v1';
+const FALLBACK_PUBLIC_URL = 'https://ais-dev-pei5wsv2vnv3ktdnwgnazw-228567500791.asia-east1.run.app';
+const OFFICIAL_DANA_QRIS_PATH = '/assets/aistudio/IMG_2388_470b2562.jpeg';
 
 interface SupportQrConfig {
   label: string;
@@ -37,11 +39,23 @@ interface SupportQrConfig {
   customQrisImage: string | null;
 }
 
+interface ExeReleaseConfig {
+  githubRepo: string; // e.g. username/bpa-professional-daw-studio
+  directSetupExeUrl: string;
+  directPortableExeUrl: string;
+}
+
 const DEFAULT_SUPPORT_CONFIG: SupportQrConfig = {
-  label: 'Support Pengembangan BPA Pro Audio',
-  recipient: 'BANGTO PRO AUDIO · Official Developer Fund',
-  supportUrl: 'https://saweria.co/bangtoproaudio',
-  customQrisImage: null,
+  label: 'DANA BISNIS · QRIS Support Pengembangan',
+  recipient: 'BANGTO PRO AUDIO · Resmi Indonesia',
+  supportUrl: '',
+  customQrisImage: OFFICIAL_DANA_QRIS_PATH,
+};
+
+const DEFAULT_EXE_CONFIG: ExeReleaseConfig = {
+  githubRepo: '',
+  directSetupExeUrl: '',
+  directPortableExeUrl: '',
 };
 
 interface BeforeInstallPromptEvent extends Event {
@@ -75,20 +89,40 @@ export const WebsitePortalView: React.FC<WebsitePortalViewProps> = ({
   const [supportConfig, setSupportConfig] = useState<SupportQrConfig>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_SUPPORT_QR_KEY);
-      return saved ? { ...DEFAULT_SUPPORT_CONFIG, ...JSON.parse(saved) } : DEFAULT_SUPPORT_CONFIG;
+      if (!saved) return DEFAULT_SUPPORT_CONFIG;
+      const parsed = JSON.parse(saved);
+      return {
+        ...DEFAULT_SUPPORT_CONFIG,
+        ...parsed,
+        customQrisImage: parsed.customQrisImage || OFFICIAL_DANA_QRIS_PATH,
+      };
     } catch {
       return DEFAULT_SUPPORT_CONFIG;
     }
   });
 
-  const [supportQrDataUrl, setSupportQrDataUrl] = useState<string>('');
+  const [exeConfig, setExeConfig] = useState<ExeReleaseConfig>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_EXE_URL_KEY);
+      return saved ? { ...DEFAULT_EXE_CONFIG, ...JSON.parse(saved) } : DEFAULT_EXE_CONFIG;
+    } catch {
+      return DEFAULT_EXE_CONFIG;
+    }
+  });
+
   const [webQrDataUrl, setWebQrDataUrl] = useState<string>('');
   const [showQrEditor, setShowQrEditor] = useState(false);
+  const [showExeEditor, setShowExeEditor] = useState(false);
+
   const [draftUrl, setDraftUrl] = useState(supportConfig.supportUrl);
   const [draftRecipient, setDraftRecipient] = useState(supportConfig.recipient);
+  const [draftGithubRepo, setDraftGithubRepo] = useState(exeConfig.githubRepo);
+  const [draftSetupExe, setDraftSetupExe] = useState(exeConfig.directSetupExeUrl);
+  const [draftPortableExe, setDraftPortableExe] = useState(exeConfig.directPortableExeUrl);
+
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [installFeedback, setInstallFeedback] = useState<string | null>(null);
+  const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
   const [activeSpecTab, setActiveSpecTab] = useState<'studio' | 'foh' | 'system'>('studio');
 
   const qrisInputRef = useRef<HTMLInputElement>(null);
@@ -96,7 +130,7 @@ export const WebsitePortalView: React.FC<WebsitePortalViewProps> = ({
   const liveAppUrl =
     typeof window !== 'undefined' && window.location.origin && !window.location.origin.includes('localhost')
       ? window.location.origin
-      : PUBLIC_WEB_APP_URL;
+      : FALLBACK_PUBLIC_URL;
 
   useEffect(() => {
     try {
@@ -107,18 +141,35 @@ export const WebsitePortalView: React.FC<WebsitePortalViewProps> = ({
   }, [supportConfig]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_EXE_URL_KEY, JSON.stringify(exeConfig));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [exeConfig]);
+
+  const [serverExeInfo, setServerExeInfo] = useState<{
+    setupDirectUrl: string;
+    portableDirectUrl: string;
+    apkDirectUrl: string;
+    githubRepo: string;
+  }>({ setupDirectUrl: '', portableDirectUrl: '', apkDirectUrl: '', githubRepo: '' });
+
+  useEffect(() => {
     let active = true;
-    QRCode.toDataURL(supportConfig.supportUrl || DEFAULT_SUPPORT_CONFIG.supportUrl, {
-      width: 360,
-      margin: 2,
-      color: { dark: '#0B0B0F', light: '#FFFFFF' },
-      errorCorrectionLevel: 'H',
-    })
-      .then((url) => {
-        if (active) setSupportQrDataUrl(url);
+    fetch('/api/exe-status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setServerExeInfo({
+          setupDirectUrl: data.setupDirectUrl || '',
+          portableDirectUrl: data.portableDirectUrl || '',
+          apkDirectUrl: data.apkDirectUrl || '',
+          githubRepo: data.githubRepo || '',
+        });
       })
       .catch(() => {
-        if (active) setSupportQrDataUrl('');
+        // ignore offline check
       });
 
     QRCode.toDataURL(liveAppUrl, {
@@ -137,7 +188,7 @@ export const WebsitePortalView: React.FC<WebsitePortalViewProps> = ({
     return () => {
       active = false;
     };
-  }, [supportConfig.supportUrl, liveAppUrl]);
+  }, [liveAppUrl]);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -151,29 +202,57 @@ export const WebsitePortalView: React.FC<WebsitePortalViewProps> = ({
   const copyToClipboard = async (key: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
     } catch {
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
+      // fallback silently
     }
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
   };
 
   const handleInstallWebApp = async () => {
     if (installPrompt) {
       await installPrompt.prompt();
       const choice = await installPrompt.userChoice;
-      setInstallFeedback(
+      setDownloadStatus(
         choice.outcome === 'accepted'
-          ? 'Aplikasi Web BPA Studio berhasil dipasang ke perangkat Anda.'
-          : 'Pemasangan dibatalkan. Anda tetap bisa membuka studio langsung dari browser.',
+          ? 'Aplikasi Web BPA Studio berhasil dipasang sebagai Desktop/Mobile App.'
+          : 'Pemasangan dibatalkan. Studio tetap dapat dibuka langsung dari browser.',
       );
       setInstallPrompt(null);
       return;
     }
-    setInstallFeedback(
+    setDownloadStatus(
       'Di Chrome/Edge PC: klik ikon Install di bilah alamat kanan atas. Di Android/iPhone: buka menu browser lalu pilih "Tambahkan ke Layar Utama".',
     );
+  };
+
+  const handleDownloadWindowsZipPackage = async () => {
+    setDownloadStatus('Menyiapkan paket Windows Offline & Builder .EXE (ZIP)...');
+    try {
+      const resp = await fetch('/api/download-windows-package');
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        setDownloadStatus(
+          err.error ||
+            'Gunakan tombol Launcher Windows (.bat) atau hubungkan link GitHub Releases .EXE Anda di kartu Windows Desktop.',
+        );
+        return;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'BPA_PROFESSIONAL_DAW_STUDIO_WINDOWS_v2.4.0.zip';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setDownloadStatus(
+        'Berhasil mengunduh BPA_PROFESSIONAL_DAW_STUDIO_WINDOWS_v2.4.0.zip. Ekstrak folder lalu jalankan JALANKAN_BPA_DAW.bat atau BUILD_EXE.bat untuk mencetak file SETUP & PORTABLE .EXE.',
+      );
+    } catch {
+      setDownloadStatus('Gagal terhubung ke endpoint paket ZIP. Coba gunakan Launcher Windows (.bat).');
+    }
   };
 
   const handleDownloadWindowsLauncher = () => {
@@ -188,6 +267,7 @@ export const WebsitePortalView: React.FC<WebsitePortalViewProps> = ({
       'exit',
     ].join('\r\n');
     triggerTextDownload('BPA-DAW-Studio-Windows-Launcher.bat', batContent, 'application/octet-stream');
+    setDownloadStatus('Launcher Windows Desktop (.bat) berhasil diunduh. Klik 2x di Windows untuk membuka studio layar penuh.');
   };
 
   const handleDownloadAndroidShortcut = () => {
@@ -241,13 +321,15 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
      Vocal FX (De-Esser, Exciter, Doubler, Warmth), Reverb, Stereo Delay, Multiband Limiter,
      LUFS & True Peak Metering, dan ekspor WAV 24-bit.
 
-3. BUILD DESKTOP WINDOWS (.EXE) & ANDROID (.APK) DARI SOURCE REPOSITORY
-   - Windows Installer (.exe): npm install && npm run pack:exe
-   - Android Project (.apk):   npm install && npm run cap:android
+3. CARA MENDAPATKAN FILE WINDOWS INSTALLER (.EXE)
+   Opsi A: Unduh Paket Windows (.ZIP) dari tombol Download di website ini, ekstrak, lalu klik
+           BUILD_EXE.bat untuk menghasilkan BPA_PROFESSIONAL_DAW_STUDIO_SETUP_2.4.0.exe
+           dan BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_2.4.0.exe.
+   Opsi B: Push repositori ke GitHub (workflow .github/workflows/build-release.yml otomatis
+           mencetak file .EXE Windows dan .APK Android di menu Releases GitHub Anda).
 
-4. SUPPORT PENGEMBANGAN
-   Link Dukungan: ${supportConfig.supportUrl}
-   Terima kasih telah mendukung pengembangan BPA Professional DAW Studio!
+4. SUPPORT PENGEMBANGAN (DANA BISNIS / QRIS)
+   Scan QR DANA BISNIS resmi yang tersedia di bagian Support Pengembangan pada website ini.
 `;
     triggerTextDownload('BPA-DAW-Studio-Panduan-Lengkap.txt', manual);
   };
@@ -267,37 +349,125 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
 
   const handleSaveSupportSettings = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedUrl = draftUrl.trim() || DEFAULT_SUPPORT_CONFIG.supportUrl;
-    const cleanedRecipient = draftRecipient.trim() || DEFAULT_SUPPORT_CONFIG.recipient;
     setSupportConfig((prev) => ({
       ...prev,
-      supportUrl: cleanedUrl,
-      recipient: cleanedRecipient,
+      supportUrl: draftUrl.trim(),
+      recipient: draftRecipient.trim() || DEFAULT_SUPPORT_CONFIG.recipient,
     }));
     setShowQrEditor(false);
   };
 
-  const downloadDataUrl = (dataUrl: string, filename: string) => {
-    if (!dataUrl) return;
+  const isValidUrl = (val: string) => /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(val.trim()) || val.startsWith('/api/');
+  const isValidRepo = (val: string) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(val.trim());
+
+  const handleSaveExeSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedRepo = draftGithubRepo
+      .trim()
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/\/+$/, '');
+    const validRepo = isValidRepo(cleanedRepo) ? cleanedRepo : '';
+    const cleanedSetup = isValidUrl(draftSetupExe) ? draftSetupExe.trim() : '';
+    const cleanedPortable = isValidUrl(draftPortableExe) ? draftPortableExe.trim() : '';
+
+    if (draftGithubRepo.trim() && !validRepo) {
+      setDownloadStatus('Format Repo GitHub harus "username/nama-repo", contoh: bangtoproaudio/bpa-daw.');
+      return;
+    }
+    if ((draftSetupExe.trim() && !cleanedSetup) || (draftPortableExe.trim() && !cleanedPortable)) {
+      setDownloadStatus('URL file .EXE harus diawali https://... (contoh: https://github.com/user/repo/releases/latest/download/BPA_SETUP.exe).');
+      return;
+    }
+
+    const autoSetup = validRepo
+      ? `https://github.com/${validRepo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_SETUP_2.4.0.exe`
+      : '';
+    const autoPortable = validRepo
+      ? `https://github.com/${validRepo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_2.4.0.exe`
+      : '';
+    setExeConfig({
+      githubRepo: validRepo,
+      directSetupExeUrl: cleanedSetup || autoSetup,
+      directPortableExeUrl: cleanedPortable || autoPortable,
+    });
+    setShowExeEditor(false);
+    setDownloadStatus('Link download file .EXE Windows berhasil disimpan dan aktif.');
+  };
+
+  const downloadImageFile = (src: string, filename: string) => {
+    if (!src) return;
     const a = document.createElement('a');
-    a.href = dataUrl;
+    a.href = src;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
   };
 
+  const activeSupportQrSrc = supportConfig.customQrisImage || OFFICIAL_DANA_QRIS_PATH;
+  const validSavedRepo = isValidRepo(exeConfig.githubRepo) ? exeConfig.githubRepo : '';
+  const validSavedSetup = isValidUrl(exeConfig.directSetupExeUrl) ? exeConfig.directSetupExeUrl : '';
+  const validSavedPortable = isValidUrl(exeConfig.directPortableExeUrl) ? exeConfig.directPortableExeUrl : '';
+  const validServerSetup = isValidUrl(serverExeInfo.setupDirectUrl) ? serverExeInfo.setupDirectUrl : '';
+  const validServerPortable = isValidUrl(serverExeInfo.portableDirectUrl) ? serverExeInfo.portableDirectUrl : '';
+  const validServerApk = isValidUrl(serverExeInfo.apkDirectUrl) ? serverExeInfo.apkDirectUrl : '';
+
+  const setupExeDownloadHref =
+    validSavedSetup ||
+    (validSavedRepo
+      ? `https://github.com/${validSavedRepo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_SETUP_2.4.0.exe`
+      : '') ||
+    validServerSetup;
+  const portableExeDownloadHref =
+    validSavedPortable ||
+    (validSavedRepo
+      ? `https://github.com/${validSavedRepo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_2.4.0.exe`
+      : '') ||
+    validServerPortable;
+  const androidApkDownloadHref =
+    (validSavedRepo
+      ? `https://github.com/${validSavedRepo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_v2.4.0.apk`
+      : '') || validServerApk;
+
+  const handleDirectExeClick = (variant: 'setup' | 'portable') => {
+    const href = variant === 'portable' ? portableExeDownloadHref : setupExeDownloadHref;
+    if (href && isValidUrl(href)) {
+      const a = document.createElement('a');
+      a.href = href;
+      a.download =
+        variant === 'portable'
+          ? 'BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_2.4.0.exe'
+          : 'BPA_PROFESSIONAL_DAW_STUDIO_SETUP_2.4.0.exe';
+      if (href.startsWith('http')) {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setDownloadStatus(
+        `Mengunduh langsung ${variant === 'portable' ? 'BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_2.4.0.exe' : 'BPA_PROFESSIONAL_DAW_STUDIO_SETUP_2.4.0.exe'}...`,
+      );
+      return;
+    }
+    setShowExeEditor(true);
+    setDownloadStatus(
+      'Isi nama Repo GitHub Anda dengan format "username/nama-repo" (contoh: bangtoproaudio/bpa-daw) atau tempel URL langsung file .exe (https://...) agar tombol ini langsung mengunduh .EXE tanpa error Not Found.',
+    );
+  };
+
   return (
     <div className="min-h-screen bg-[#09090B] text-[#F2F2F5] overflow-y-auto selection:bg-[#C8A96A] selection:text-[#09090B]">
       {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-40 h-16 border-b border-white/[0.08] bg-[#09090B]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-16 border-b border-white/[0.08] bg-[#09090B]/92 backdrop-blur-md">
         <div className="max-w-[1280px] mx-auto h-full px-5 sm:px-8 flex items-center justify-between gap-8">
           {/* Zone 1: Single-element Brand Wordmark */}
           <a
             href="#beranda"
-            className="font-[Plus_Jakarta_Sans] text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="font-[Plus_Jakarta_Sans] text-lg sm:text-xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0"
           >
-            BANGTO PRO AUDIO
+            BPA
           </a>
 
           {/* Zone 2: 5 Single-Line Navigation Links */}
@@ -309,10 +479,10 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
               Arsitektur Audio
             </a>
             <a href="#download" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              Download
+              Download .EXE
             </a>
             <a href="#support-qr" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-              QR Support
+              QR DANA Support
             </a>
             <a href="#panduan" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
               Panduan
@@ -344,7 +514,7 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                 <span aria-hidden="true">·</span>
                 <span>Signature Ultimate Edition 2.4</span>
                 <span aria-hidden="true">·</span>
-                <span>Web, Windows & Android</span>
+                <span>Web, Windows (.EXE) & Android</span>
               </div>
 
               <h1
@@ -355,11 +525,11 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
               </h1>
 
               <p className="mt-5 text-[15px] sm:text-base text-zinc-300 leading-relaxed max-w-[62ch]">
-                Dirancang khusus oleh BANGTO PRO AUDIO untuk musisi, sound engineer FOH, dan produser rekaman. Dilengkapi Digital Mixer Touchscreen, DLMS DSP 408 layar asli, Class-A Tube Preamp, Gitar & Tube Amp 4×12, Drum Akustik, Grand Piano, hingga Mastering Broadcast yang semuanya bekerja secara real-time di browser maupun desktop.
+                Dirancang oleh BANGTO PRO AUDIO untuk musisi, sound engineer FOH, dan produser rekaman. Dilengkapi Digital Mixer Touchscreen, DLMS DSP 408 layar asli, Class-A Tube Preamp, Gitar & Tube Amp 4×12, Drum Akustik, Grand Piano, hingga Mastering Broadcast yang semuanya aktif secara real-time di Web maupun Desktop Windows.
               </p>
 
-              {/* Single Dominant Primary CTA + Secondary Text Links */}
-              <div className="mt-8 flex flex-wrap items-center gap-5">
+              {/* Single Dominant Primary CTA + Direct Jumps */}
+              <div className="mt-8 flex flex-wrap items-center gap-4">
                 <button
                   type="button"
                   onClick={() => onLaunchDaw('arranger')}
@@ -368,13 +538,20 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                   Masuk ke Live DAW Studio
                   <ArrowRight className="w-4 h-4" />
                 </button>
+                <a
+                  href="#download"
+                  className="h-12 px-5 rounded-lg bg-[#16161C] hover:bg-[#1E1E26] border border-white/15 text-white text-sm font-medium transition-colors whitespace-nowrap inline-flex items-center gap-2"
+                >
+                  <Download className="w-4 h-4 text-[#C8A96A]" />
+                  Download Windows .EXE
+                </a>
                 <button
                   type="button"
                   onClick={onToggleAudioPreview}
-                  className="h-12 px-5 rounded-lg border border-white/15 hover:border-[#C8A96A]/60 text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2"
+                  className="h-12 px-4 rounded-lg text-zinc-300 hover:text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2"
                 >
                   <Play className="w-4 h-4 text-[#C8A96A]" />
-                  {isAudioPlaying ? 'Hentikan Audio Demo' : 'Dengarkan Audio Engine'}
+                  {isAudioPlaying ? 'Stop Demo' : 'Putar Demo Audio'}
                 </button>
               </div>
 
@@ -442,8 +619,8 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
               <div className="mt-1 text-sm text-zinc-400">Langsung jalan di browser PC & HP tanpa instalasi plugin tambahan</div>
             </div>
             <div>
-              <div className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-white">Multi-OS</div>
-              <div className="mt-1 text-sm text-zinc-400">Tersedia untuk Web App, Launcher Windows Desktop, dan Android Touch</div>
+              <div className="font-mono tabular-nums text-2xl sm:text-3xl font-bold text-white">EXE + APK</div>
+              <div className="mt-1 text-sm text-zinc-400">Siap dijalankan via Web App, Paket Desktop Windows (.exe), & Android</div>
             </div>
           </div>
         </div>
@@ -461,7 +638,7 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
               Foto Perangkat Asli yang Setiap Layar, Knob, dan Fadernya Hidup
             </h2>
             <p className="mt-3 text-[15px] text-zinc-400 leading-relaxed">
-              Bukan sekadar gambar hiasan. Setiap unit perangkat keras di bawah ini terhubung langsung ke mesin DSP audio secara real-time, dengan permukaan klik transparan bebas efek sentuh dan fader independen per saluran.
+              Setiap unit perangkat keras di bawah ini terhubung langsung ke mesin DSP audio secara real-time, dengan permukaan klik transparan bebas efek sentuh dan fader independen per saluran.
             </p>
           </div>
 
@@ -777,7 +954,7 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                   </p>
                 </div>
                 <div className="pt-6 border-t border-white/[0.1]">
-                  <h3 className="text-lg font-semibold text-white">Arsitektur Multi-Platform (Web, Electron, Capacitor)</h3>
+                  <h3 className="text-lg font-semibold text-white">Arsitektur Multi-Platform (Web, Electron .EXE, Capacitor .APK)</h3>
                   <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
                     Basis kode tunggal mendukung akses Web Browser instan, paket Windows Desktop Installer (.exe via Electron), dan paket Android Tablet/Mobile (.apk via Capacitor).
                   </p>
@@ -788,76 +965,167 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
         </div>
       </section>
 
-      {/* SECTION 03: PUSAT DOWNLOAD RESMI */}
+      {/* SECTION 03: PUSAT DOWNLOAD RESMI (TERMASUK WINDOWS .EXE & PACKER) */}
       <section id="download" className="border-b border-white/[0.08] py-16 lg:py-24">
         <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
-          <div className="max-w-2xl">
-            <div className="text-sm text-[#C8A96A] font-medium">03. Pusat Download & Akses Aplikasi</div>
-            <h2
-              className="mt-2 font-[Plus_Jakarta_Sans] text-2xl sm:text-4xl font-bold tracking-tight text-white"
-              style={{ textWrap: 'balance' }}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="max-w-2xl">
+              <div className="text-sm text-[#C8A96A] font-medium">03. Pusat Download Resmi & File .EXE Windows</div>
+              <h2
+                className="mt-2 font-[Plus_Jakarta_Sans] text-2xl sm:text-4xl font-bold tracking-tight text-white"
+                style={{ textWrap: 'balance' }}
+              >
+                Download BPA Professional DAW Studio (Web, Windows .EXE & Android)
+              </h2>
+              <p className="mt-3 text-[15px] text-zinc-400 leading-relaxed">
+                Pilih versi yang Anda butuhkan: jalankan seketika di browser, unduh Paket Desktop Windows & Builder .EXE (`.zip` / `BUILD_EXE.bat`), atau hubungkan langsung dengan link Release `.EXE` dari GitHub Anda.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowExeEditor((v) => !v)}
+              className="h-10 px-4 rounded-lg border border-white/15 hover:border-[#C8A96A]/60 text-xs font-medium text-zinc-200 inline-flex items-center gap-2 self-start cursor-pointer whitespace-nowrap"
             >
-              Pilih Cara Menjalankan BPA Professional DAW Studio
-            </h2>
-            <p className="mt-3 text-[15px] text-zinc-400 leading-relaxed">
-              Jalankan langsung dari web secara instan tanpa instalasi, pasang sebagai aplikasi desktop/mobile, atau unduh paket launcher dan panduan resmi untuk Windows dan Android.
-            </p>
+              <Settings2 className="w-3.5 h-3.5 text-[#C8A96A]" />
+              {showExeEditor ? 'Tutup Pengaturan Link .EXE' : 'Atur Link GitHub Release .EXE Anda'}
+            </button>
           </div>
 
+          {/* Optional Direct GitHub .EXE URL / Repo Configurator */}
+          {showExeEditor && (
+            <form
+              onSubmit={handleSaveExeSettings}
+              className="mt-6 p-5 rounded-xl border border-[#C8A96A]/35 bg-[#12110E] space-y-4"
+            >
+              <div className="text-sm font-semibold text-white">
+                Hubungkan Link Download Langsung File .EXE & .APK (GitHub Releases)
+              </div>
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                Setelah Anda mendorong proyek ini ke GitHub melalui tombol GitHub, workflow otomatis di{' '}
+                <span className="font-mono text-[#E6CFA0]">.github/workflows/build-release.yml</span> akan membangun file{' '}
+                <span className="font-mono text-white">SETUP_2.4.0.exe</span>,{' '}
+                <span className="font-mono text-white">PORTABLE_2.4.0.exe</span>, dan{' '}
+                <span className="font-mono text-white">v2.4.0.apk</span> di menu Releases. Isi nama repositori GitHub Anda atau tempel URL download langsungnya di bawah ini:
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Repo GitHub (contoh: bangtoaudio/bpa-daw)</label>
+                  <input
+                    type="text"
+                    value={draftGithubRepo}
+                    onChange={(e) => setDraftGithubRepo(e.target.value)}
+                    placeholder="username/nama-repo-anda"
+                    className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#C8A96A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">URL Direct Setup .EXE (Opsional)</label>
+                  <input
+                    type="url"
+                    value={draftSetupExe}
+                    onChange={(e) => setDraftSetupExe(e.target.value)}
+                    placeholder="https://github.com/.../BPA_SETUP.exe"
+                    className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#C8A96A]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">URL Direct Portable .EXE (Opsional)</label>
+                  <input
+                    type="url"
+                    value={draftPortableExe}
+                    onChange={(e) => setDraftPortableExe(e.target.value)}
+                    placeholder="https://github.com/.../BPA_PORTABLE.exe"
+                    className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#C8A96A]"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  className="h-9 px-5 rounded-lg bg-[#C8A96A] text-[#09090B] text-xs font-bold cursor-pointer"
+                >
+                  Simpan Link Download .EXE
+                </button>
+              </div>
+            </form>
+          )}
+
           <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {/* Download Card 1: Web Studio / PWA */}
-            <div className="rounded-xl border border-[#C8A96A]/40 bg-[#131210] p-6 flex flex-col justify-between">
+            {/* Download Card 1: Windows Desktop Direct .EXE */}
+            <div className="rounded-xl border border-[#C8A96A]/45 bg-[#131210] p-6 flex flex-col justify-between">
               <div>
-                <Globe className="w-6 h-6 text-[#C8A96A]" />
-                <div className="mt-4 text-xs text-[#E6CFA0]">Direkomendasikan · Akses Instan</div>
+                <Laptop className="w-6 h-6 text-[#C8A96A]" />
+                <div className="mt-4 text-xs text-[#E6CFA0]">Windows 10 / 11 · 64-Bit Direct .EXE</div>
+                <h3 className="mt-1 font-[Plus_Jakarta_Sans] text-lg font-bold text-white">
+                  BPA Studio Windows (.EXE)
+                </h3>
+                <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
+                  Unduhan langsung file installer <span className="font-mono text-white">BPA_SETUP_2.4.0.exe</span> &amp; <span className="font-mono text-white">PORTABLE_2.4.0.exe</span> tanpa ekstraksi ZIP—siap instal di Windows dengan loopback YouTube audio.
+                </p>
+              </div>
+              <div className="mt-6 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleDirectExeClick('setup')}
+                  className="w-full h-10 px-4 rounded-lg bg-[#C8A96A] hover:bg-[#D7BA7F] text-[#09090B] text-sm font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <Download className="w-4 h-4" /> Download Setup (.EXE)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDirectExeClick('portable')}
+                  className="w-full h-9 px-3 rounded-lg border border-white/15 hover:border-white/30 text-zinc-200 text-xs font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download Portable (.EXE)
+                </button>
+
+                <div className="pt-1 flex items-center justify-between text-[11px] text-zinc-400">
+                  <button
+                    type="button"
+                    onClick={handleDownloadWindowsLauncher}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Launcher Instan (.bat)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadWindowsZipPackage}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Builder Offline
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Download Card 2: Web Studio / PWA */}
+            <div className="rounded-xl border border-white/[0.08] bg-[#111116] p-6 flex flex-col justify-between">
+              <div>
+                <Globe className="w-6 h-6 text-zinc-200" />
+                <div className="mt-4 text-xs text-zinc-400">Akses Instan · Browser PC &amp; Mac</div>
                 <h3 className="mt-1 font-[Plus_Jakarta_Sans] text-lg font-bold text-white">
                   Web DAW Studio
                 </h3>
                 <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
-                  Versi paling lengkap dan selalu terbaru. Berjalan langsung di Chrome, Edge, dan Safari dengan seluruh fitur audio 32-bit aktif seketika.
+                  Langsung jalankan studio di Chrome, Edge, atau Safari tanpa menunggu instalasi. Tersedia juga pemasangan satu klik ke Desktop sebagai Web App mandiri (PWA).
                 </p>
               </div>
               <div className="mt-6 space-y-2.5">
                 <button
                   type="button"
                   onClick={() => onLaunchDaw('arranger')}
-                  className="w-full h-10 px-4 rounded-lg bg-[#C8A96A] hover:bg-[#D7BA7F] text-[#09090B] text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                  className="w-full h-10 px-4 rounded-lg bg-white text-[#09090B] hover:bg-zinc-200 text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  Buka Sekarang <ArrowRight className="w-4 h-4" />
+                  Buka Live Web DAW <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={handleInstallWebApp}
-                  className="w-full h-10 px-4 rounded-lg border border-white/15 hover:border-white/30 text-zinc-200 text-xs font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                  className="w-full h-9 px-3 rounded-lg border border-white/15 hover:border-white/30 text-zinc-200 text-xs font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
-                  <Download className="w-3.5 h-3.5" /> Pasang ke Layar Utama (PWA)
+                  <Download className="w-3.5 h-3.5" /> Pasang Web App (PWA)
                 </button>
-              </div>
-            </div>
-
-            {/* Download Card 2: Windows Desktop */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#111116] p-6 flex flex-col justify-between">
-              <div>
-                <Laptop className="w-6 h-6 text-zinc-200" />
-                <div className="mt-4 text-xs text-zinc-400">Windows 10 / 11 · 64-Bit</div>
-                <h3 className="mt-1 font-[Plus_Jakarta_Sans] text-lg font-bold text-white">
-                  Windows Desktop App
-                </h3>
-                <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
-                  Unduh Desktop App Launcher untuk membuka BPA DAW dalam jendela aplikasi layar penuh bebas bilah browser, cocok untuk FOH & studio PC.
-                </p>
-              </div>
-              <div className="mt-6 space-y-2.5">
-                <button
-                  type="button"
-                  onClick={handleDownloadWindowsLauncher}
-                  className="w-full h-10 px-4 rounded-lg bg-white text-[#09090B] hover:bg-zinc-200 text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
-                >
-                  <Download className="w-4 h-4" /> Unduh Launcher (.bat)
-                </button>
-                <div className="text-[11px] font-mono text-zinc-400 text-center">
-                  Build offline .exe: npm run pack:exe
-                </div>
               </div>
             </div>
 
@@ -865,22 +1133,33 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
             <div className="rounded-xl border border-white/[0.08] bg-[#111116] p-6 flex flex-col justify-between">
               <div>
                 <Smartphone className="w-6 h-6 text-zinc-200" />
-                <div className="mt-4 text-xs text-zinc-400">Android 10+ · Tablet & HP</div>
+                <div className="mt-4 text-xs text-zinc-400">Android 10+ · Tablet &amp; HP</div>
                 <h3 className="mt-1 font-[Plus_Jakarta_Sans] text-lg font-bold text-white">
                   Android Touch Edition
                 </h3>
                 <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
-                  Kontrol mixer, DLMS, dan instrumen dari layar sentuh tanpa efek highlight. Unduh shortcut cepat atau scan QR akses mobile di bawah.
+                  Kontrol mixer, DLMS, dan instrumen dari layar sentuh bebas efek sentuh. Unduh installer APK GitHub, shortcut cepat, atau scan QR akses mobile.
                 </p>
               </div>
               <div className="mt-6 space-y-2.5">
-                <button
-                  type="button"
-                  onClick={handleDownloadAndroidShortcut}
-                  className="w-full h-10 px-4 rounded-lg bg-[#1D1D25] hover:bg-[#272732] border border-white/10 text-white text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
-                >
-                  <Download className="w-4 h-4" /> Unduh Quick Launch (.html)
-                </button>
+                {androidApkDownloadHref ? (
+                  <a
+                    href={androidApkDownloadHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-10 px-4 rounded-lg bg-[#1D1D25] hover:bg-[#272732] border border-white/10 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <Download className="w-4 h-4" /> Download Android .APK
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleDownloadAndroidShortcut}
+                    className="w-full h-10 px-4 rounded-lg bg-[#1D1D25] hover:bg-[#272732] border border-white/10 text-white text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                  >
+                    <Download className="w-4 h-4" /> Quick Launch Mobile (.html)
+                  </button>
+                )}
                 <a
                   href="#support-qr"
                   className="w-full h-9 px-3 rounded-lg text-zinc-300 hover:text-white text-xs font-medium inline-flex items-center justify-center gap-1.5"
@@ -896,17 +1175,17 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                 <FileText className="w-6 h-6 text-zinc-200" />
                 <div className="mt-4 text-xs text-zinc-400">Bahasa Indonesia · v2.4.0</div>
                 <h3 className="mt-1 font-[Plus_Jakarta_Sans] text-lg font-bold text-white">
-                  Buku Panduan & Specs
+                  Buku Panduan &amp; Specs
                 </h3>
                 <p className="mt-2 text-sm text-zinc-300 leading-relaxed">
-                  Berisi panduan lengkap penggunaan Digital Mixer, setting DLMS lapangan, routing soundcard Patchbay, serta perintah build Windows & Android.
+                  Panduan lengkap pengoperasian Digital Mixer, setting DLMS lapangan, routing soundcard Patchbay, serta instruksi cetak installer Windows .EXE.
                 </p>
               </div>
               <div className="mt-6 space-y-2.5">
                 <button
                   type="button"
                   onClick={handleDownloadManual}
-                  className="w-full h-10 px-4 rounded-lg bg-[#1D1D25] hover:bg-[#272732] border border-white/10 text-white text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                  className="w-full h-10 px-4 rounded-lg bg-[#1D1D25] hover:bg-[#272732] border border-white/10 text-white text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap"
                 >
                   <Download className="w-4 h-4" /> Unduh Panduan (.txt)
                 </button>
@@ -929,64 +1208,48 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
             </div>
           </div>
 
-          {installFeedback && (
+          {downloadStatus && (
             <div className="mt-6 p-4 rounded-lg border border-[#C8A96A]/35 bg-[#15130E] text-sm text-[#F2E2BE]">
-              {installFeedback}
+              {downloadStatus}
             </div>
           )}
         </div>
       </section>
 
-      {/* SECTION 04: KODE QR SUPPORT PENGEMBANGAN & QR AKSES WEB MOBILE */}
+      {/* SECTION 04: KODE QR DANA BISNIS SUPPORT PENGEMBANGAN & QR AKSES WEB MOBILE */}
       <section id="support-qr" className="border-b border-white/[0.08] py-16 lg:py-24 bg-[#0C0C10]">
         <div className="max-w-[1280px] mx-auto px-5 sm:px-8">
           <div className="max-w-2xl">
-            <div className="text-sm text-[#C8A96A] font-medium">04. Dukungan Pengembangan & Akses QR</div>
+            <div className="text-sm text-[#C8A96A] font-medium">04. Dukungan Pengembangan &amp; Akses QR</div>
             <h2
               className="mt-2 font-[Plus_Jakarta_Sans] text-2xl sm:text-4xl font-bold tracking-tight text-white"
               style={{ textWrap: 'balance' }}
             >
-              Dukung Pengembangan BPA Professional DAW Studio
+              Dukung Pengembangan BPA Professional DAW Studio via DANA Bisnis
             </h2>
             <p className="mt-3 text-[15px] text-zinc-400 leading-relaxed">
-              Setiap dukungan Anda membantu pemeliharaan server web, riset mesin audio DSP berkualitas tinggi, penambahan hardware studio baru, dan pembaruan berkala bagi komunitas audio Indonesia.
+              Setiap dukungan Anda sangat berarti untuk pemeliharaan server web, pengembangan mesin DSP audio 32-bit, penambahan perangkat studio baru, dan rilis installer Windows .EXE &amp; Android secara berkala.
             </p>
           </div>
 
           <div className="mt-10 grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-            {/* LEFT CARD: QR SUPPORT PENGEMBANGAN */}
-            <div className="rounded-xl border border-[#C8A96A]/35 bg-[#121216] p-6 sm:p-8 flex flex-col justify-between">
+            {/* LEFT CARD: OFFICIAL DANA BISNIS QRIS */}
+            <div className="rounded-xl border border-[#C8A96A]/40 bg-[#121216] p-6 sm:p-8 flex flex-col justify-between">
               <div className="flex flex-col sm:flex-row gap-6 items-center sm:items-start">
-                {/* Crisp White Scannable QR Box */}
-                <div className="shrink-0 w-48 sm:w-52 bg-white rounded-xl p-3 shadow-lg flex flex-col items-center">
-                  {supportConfig.customQrisImage ? (
-                    <img
-                      src={supportConfig.customQrisImage}
-                      alt="QRIS Support Pengembangan BANGTO PRO AUDIO"
-                      referrerPolicy="no-referrer"
-                      className="w-full aspect-square object-contain rounded"
-                    />
-                  ) : supportQrDataUrl ? (
-                    <img
-                      src={supportQrDataUrl}
-                      alt="Kode QR Support Pengembangan BPA Studio"
-                      referrerPolicy="no-referrer"
-                      className="w-full aspect-square object-contain"
-                    />
-                  ) : (
-                    <div className="w-full aspect-square flex items-center justify-center text-xs text-zinc-500">
-                      Memuat QR...
-                    </div>
-                  )}
-                  <div className="mt-2 text-[11px] font-bold tracking-wide text-[#09090B] uppercase text-center">
-                    {supportConfig.customQrisImage ? 'QRIS SUPPORT RESMI' : 'SCAN SUPPORT DEV'}
-                  </div>
+                {/* Crisp White Scannable DANA BISNIS QR Box */}
+                <div className="shrink-0 w-52 sm:w-56 bg-white rounded-xl p-2.5 shadow-xl flex flex-col items-center">
+                  <img
+                    src={activeSupportQrSrc}
+                    alt="QRIS DANA BISNIS Support Pengembangan BANGTO PRO AUDIO"
+                    referrerPolicy="no-referrer"
+                    className="w-full aspect-square object-contain rounded-lg"
+                  />
                 </div>
 
                 {/* Explanation & Actions */}
                 <div className="flex-1 min-w-0 text-center sm:text-left">
                   <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E6CFA0]">
-                    <Heart className="w-3.5 h-3.5" /> Support Pengembangan
+                    <Heart className="w-3.5 h-3.5" /> Support Pengembangan Resmi
                   </div>
                   <h3 className="mt-1.5 font-[Plus_Jakarta_Sans] text-xl font-bold text-white">
                     {supportConfig.label}
@@ -995,50 +1258,32 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                     {supportConfig.recipient}
                   </p>
                   <p className="mt-3 text-sm text-zinc-300 leading-relaxed">
-                    Scan kode QR menggunakan kamera HP, aplikasi e-wallet, atau mobile banking untuk mengirimkan dukungan pengembangan fitur audio, plugin DSP baru, dan update rutin.
+                    Scan langsung kode QR <strong>DANA BISNIS</strong> di samping menggunakan aplikasi <strong>DANA, GoPay, OVO, ShopeePay, LinkAja, atau Mobile Banking (QRIS)</strong> untuk mendukung pengembangan studio audio ini.
                   </p>
 
                   <div className="mt-5 flex flex-wrap justify-center sm:justify-start gap-2.5">
-                    <a
-                      href={supportConfig.supportUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="h-10 px-4 rounded-lg bg-[#C8A96A] hover:bg-[#D7BA7F] text-[#09090B] text-xs font-bold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      Buka Link Support <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
                     <button
                       type="button"
-                      onClick={() => copyToClipboard('support', supportConfig.supportUrl)}
-                      className="h-10 px-3.5 rounded-lg border border-white/15 hover:border-white/30 text-zinc-200 text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                      onClick={() => downloadImageFile(activeSupportQrSrc, 'QRIS-DANA-BANGTO-PRO-AUDIO.jpeg')}
+                      className="h-10 px-4 rounded-lg bg-[#C8A96A] hover:bg-[#D7BA7F] text-[#09090B] text-xs font-bold transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      {copiedKey === 'support' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" /> Tersalin
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" /> Salin Link
-                        </>
-                      )}
+                      <Download className="w-3.5 h-3.5" /> Simpan QR DANA (.jpg)
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        downloadDataUrl(
-                          supportConfig.customQrisImage || supportQrDataUrl,
-                          'BPA-Support-Pengembangan-QR.png',
-                        )
-                      }
-                      className="h-10 px-3.5 rounded-lg border border-white/15 hover:border-white/30 text-zinc-200 text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Simpan QR
-                    </button>
+                    {supportConfig.supportUrl && (
+                      <a
+                        href={supportConfig.supportUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-10 px-3.5 rounded-lg border border-white/15 hover:border-white/30 text-zinc-200 text-xs font-medium transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        Buka Link Support <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Owner Customizer for Real QRIS / Support Link */}
+              {/* Optional Owner Customizer */}
               <div className="mt-6 pt-5 border-t border-white/[0.08]">
                 <button
                   type="button"
@@ -1046,7 +1291,7 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                   className="text-xs font-medium text-zinc-400 hover:text-[#E6CFA0] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Settings2 className="w-3.5 h-3.5" />
-                  {showQrEditor ? 'Tutup Pengaturan QRIS / Link Developer' : 'Ganti dengan QRIS Asli atau Link Saweria/Trakteer Anda'}
+                  {showQrEditor ? 'Tutup Pengaturan QR' : 'Ubah Nama Penerima, Link Tambahan, atau Ganti Gambar QR'}
                 </button>
 
                 {showQrEditor && (
@@ -1063,12 +1308,12 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-zinc-400 mb-1">URL Support (Saweria / Trakteer / PayPal / WA)</label>
+                        <label className="block text-[11px] text-zinc-400 mb-1">Link Support Tambahan (Opsional)</label>
                         <input
                           type="url"
                           value={draftUrl}
                           onChange={(e) => setDraftUrl(e.target.value)}
-                          placeholder="https://saweria.co/username"
+                          placeholder="https://link.dana.id/..."
                           className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-white/15 text-xs text-white focus:outline-none focus:border-[#C8A96A]"
                         />
                       </div>
@@ -1078,24 +1323,22 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                         type="submit"
                         className="h-9 px-4 rounded-lg bg-[#C8A96A] text-[#09090B] text-xs font-semibold cursor-pointer"
                       >
-                        Simpan & Perbarui QR
+                        Simpan Perubahan
                       </button>
                       <button
                         type="button"
                         onClick={() => qrisInputRef.current?.click()}
                         className="h-9 px-3.5 rounded-lg border border-white/15 text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <Upload className="w-3.5 h-3.5" /> Upload Foto QRIS Asli
+                        <Upload className="w-3.5 h-3.5" /> Upload Gambar QR Lain
                       </button>
-                      {supportConfig.customQrisImage && (
-                        <button
-                          type="button"
-                          onClick={() => setSupportConfig((prev) => ({ ...prev, customQrisImage: null }))}
-                          className="h-9 px-3 rounded-lg text-rose-400 text-xs font-medium cursor-pointer"
-                        >
-                          Hapus Foto QRIS
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSupportConfig((prev) => ({ ...prev, customQrisImage: OFFICIAL_DANA_QRIS_PATH }))}
+                        className="h-9 px-3 rounded-lg text-zinc-400 hover:text-white text-xs font-medium cursor-pointer"
+                      >
+                        Reset ke QR DANA Bawaan
+                      </button>
                       <input
                         ref={qrisInputRef}
                         type="file"
@@ -1112,7 +1355,7 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
             {/* RIGHT CARD: QR AKSES WEB DAW DI HP / TABLET */}
             <div className="rounded-xl border border-white/[0.08] bg-[#121216] p-6 sm:p-8 flex flex-col justify-between">
               <div className="flex flex-col sm:flex-row gap-6 items-center sm:items-start">
-                <div className="shrink-0 w-48 sm:w-52 bg-white rounded-xl p-3 shadow-lg flex flex-col items-center">
+                <div className="shrink-0 w-52 sm:w-56 bg-white rounded-xl p-3 shadow-xl flex flex-col items-center">
                   {webQrDataUrl ? (
                     <img
                       src={webQrDataUrl}
@@ -1162,7 +1405,7 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
                     </button>
                     <button
                       type="button"
-                      onClick={() => downloadDataUrl(webQrDataUrl, 'BPA-Web-DAW-QR.png')}
+                      onClick={() => downloadImageFile(webQrDataUrl, 'BPA-Web-DAW-QR.png')}
                       className="h-10 px-3.5 rounded-lg border border-white/15 hover:border-white/30 text-zinc-200 text-xs font-medium cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <Download className="w-3.5 h-3.5" /> Simpan QR Web
@@ -1190,9 +1433,9 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
       <footer className="py-10 bg-[#09090B]">
         <div className="max-w-[1280px] mx-auto px-5 sm:px-8 flex flex-col md:flex-row items-center justify-between gap-6">
           <div>
-            <div className="font-[Plus_Jakarta_Sans] text-sm font-bold text-white">BANGTO PRO AUDIO</div>
+            <div className="font-[Plus_Jakarta_Sans] text-sm font-bold text-white">BPA · BANGTO PRO AUDIO</div>
             <div className="mt-1 text-xs text-zinc-500">
-              © 2026 BANGTO PRO AUDIO · BPA Professional DAW Studio Signature Ultimate Edition
+              © 2026 BPA (BANGTO PRO AUDIO) · BPA Professional DAW Studio Signature Ultimate Edition
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-6 text-xs text-zinc-400">
@@ -1203,10 +1446,10 @@ BANGTO PRO AUDIO · PANDUAN RESMI & SPESIFIKASI PRODUK
               Arsitektur
             </a>
             <a href="#download" className="hover:text-white transition-colors">
-              Download
+              Download .EXE
             </a>
             <a href="#support-qr" className="hover:text-white transition-colors">
-              Support QR
+              QR DANA
             </a>
             <button
               type="button"

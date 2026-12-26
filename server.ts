@@ -112,6 +112,103 @@ app.get('/api/youtube-search', async (req, res) => {
   }
 });
 
+const isValidHttpUrl = (val: string) => /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(val.trim());
+const isValidGithubRepo = (val: string) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(val.trim());
+
+function resolveExecutableDownloads(rootDir: string) {
+  const rawRepo = (process.env.BPA_GITHUB_REPO || '')
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/\/+$/, '');
+  const repo = isValidGithubRepo(rawRepo) ? rawRepo : '';
+
+  const localDirs = [path.join(rootDir, 'public', 'downloads'), path.join(rootDir, 'release')];
+  let localSetupFile: string | null = null;
+  let localPortableFile: string | null = null;
+
+  for (const dir of localDirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const file of fs.readdirSync(dir)) {
+      const lower = file.toLowerCase();
+      if (!lower.endsWith('.exe')) continue;
+      const full = path.join(dir, file);
+      if (lower.includes('portable')) {
+        if (!localPortableFile) localPortableFile = full;
+      } else if (!localSetupFile) {
+        localSetupFile = full;
+      }
+    }
+  }
+
+  const rawSetup = (process.env.BPA_EXE_SETUP_URL || '').trim();
+  const rawPortable = (process.env.BPA_EXE_PORTABLE_URL || '').trim();
+  const rawApk = (process.env.BPA_APK_DOWNLOAD_URL || '').trim();
+
+  const setupUrl =
+    (isValidHttpUrl(rawSetup) ? rawSetup : '') ||
+    (repo
+      ? `https://github.com/${repo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_SETUP_2.4.0.exe`
+      : '');
+  const portableUrl =
+    (isValidHttpUrl(rawPortable) ? rawPortable : '') ||
+    (repo
+      ? `https://github.com/${repo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_PORTABLE_2.4.0.exe`
+      : '');
+  const apkUrl =
+    (isValidHttpUrl(rawApk) ? rawApk : '') ||
+    (repo
+      ? `https://github.com/${repo}/releases/latest/download/BPA_PROFESSIONAL_DAW_STUDIO_v2.4.0.apk`
+      : '');
+
+  return {
+    localSetupFile,
+    localPortableFile,
+    setupReady: Boolean(localSetupFile || setupUrl),
+    portableReady: Boolean(localPortableFile || portableUrl),
+    setupDirectUrl: localSetupFile ? '/api/download-exe?variant=setup' : setupUrl,
+    portableDirectUrl: localPortableFile ? '/api/download-exe?variant=portable' : portableUrl,
+    apkDirectUrl: apkUrl,
+    githubRepo: repo,
+  };
+}
+
+app.get('/api/exe-status', (_req, res) => {
+  const info = resolveExecutableDownloads(__dirname);
+  res.json({
+    setupReady: info.setupReady,
+    portableReady: info.portableReady,
+    setupDirectUrl: info.setupDirectUrl,
+    portableDirectUrl: info.portableDirectUrl,
+    apkDirectUrl: info.apkDirectUrl,
+    githubRepo: info.githubRepo,
+  });
+});
+
+app.get('/api/download-exe', (req, res) => {
+  const variant = req.query.variant === 'portable' ? 'portable' : 'setup';
+  const info = resolveExecutableDownloads(__dirname);
+  const localFile = variant === 'portable' ? info.localPortableFile || info.localSetupFile : info.localSetupFile || info.localPortableFile;
+
+  if (localFile && fs.existsSync(localFile)) {
+    const filename = path.basename(localFile);
+    res.setHeader('Content-Type', 'application/vnd.microsoft.portable-executable');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    fs.createReadStream(localFile).pipe(res);
+    return;
+  }
+
+  const targetUrl = variant === 'portable' ? info.portableDirectUrl : info.setupDirectUrl;
+  if (targetUrl && targetUrl.startsWith('http')) {
+    res.redirect(302, targetUrl);
+    return;
+  }
+
+  res.status(404).json({
+    error: 'File installer .EXE belum terhubung di server. Hubungkan link GitHub Releases (.exe) atau unggah file .exe hasil build Windows ke public/downloads/.',
+  });
+});
+
 app.get('/api/download-windows-package', (_req, res) => {
   try {
     const rootDir = __dirname;
@@ -282,6 +379,11 @@ Return structured JSON recommendations that the user can inspect and optionally 
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
+  const publicPath = path.resolve(__dirname, 'public');
+  if (fs.existsSync(publicPath)) {
+    app.use(express.static(publicPath));
+  }
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
